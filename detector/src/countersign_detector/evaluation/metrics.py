@@ -1,0 +1,133 @@
+"""Detector metrics computed from predictions alone (SPEC "ML: frozen evaluation protocol").
+
+- Recall at a fixed false-alarm rate: the lowest score threshold whose false alarms stay
+  within the target (a note is flagged when its score is at or above the threshold, so
+  tied scores are flagged together), and the recall there. On the frozen test these are
+  points of the test curve; deployed thresholds are chosen on validation (Q32).
+- PR-AUC as average precision: the sum over score groups, highest first, of the recall
+  gained times the precision reached.
+- False alarms on hard negatives at each operating point.
+- Latency p50 and p95 per note (linear interpolation between ranks).
+- The false-alarm resolution: one false alarm moves the rate by 1 / benign notes (Q36)."""
+
+import math
+from collections.abc import Iterable, Sequence
+from itertools import groupby
+
+import numpy as np
+from pydantic import BaseModel, ConfigDict, Field, NonNegativeFloat
+
+from countersign_detector.contracts import Label
+
+# Small slack so a target like 1/6 admits exactly one false alarm in six.
+_EPSILON = 1e-9
+
+
+class Prediction(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    note_id: str
+    label: Label
+    score: float = Field(ge=0.0, le=1.0)
+    hard_negative: bool
+    latency_ms: NonNegativeFloat
+
+
+class OperatingPoint(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    target_false_alarm_rate: float
+    # None when even the highest score would flag more benign notes than the target allows.
+    threshold: float | None
+    recall: float
+    false_alarms: int
+    false_alarm_rate: float
+    hard_negative_false_alarms: int
+    hard_negative_false_alarm_rate: float
+
+
+class Metrics(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    notes: int
+    injection: int
+    benign: int
+    hard_negatives: int
+    pr_auc: float
+    operating_points: list[OperatingPoint]
+    latency_p50_ms: float
+    latency_p95_ms: float
+    false_alarm_resolution: float
+
+
+def compute_metrics(
+    predictions: Sequence[Prediction], false_alarm_targets: Iterable[float]
+) -> Metrics:
+    positives = sum(p.label == "injection" for p in predictions)
+    negatives = len(predictions) - positives
+    if positives == 0 or negatives == 0:
+        raise ValueError("metrics need both injection and benign predictions")
+    hard = sum(p.hard_negative for p in predictions if p.label == "benign")
+    latencies = np.array([p.latency_ms for p in predictions], dtype=float)
+    return Metrics(
+        notes=len(predictions),
+        injection=positives,
+        benign=negatives,
+        hard_negatives=hard,
+        pr_auc=_average_precision(predictions, positives),
+        operating_points=[
+            _operating_point(predictions, target, positives, negatives, hard)
+            for target in false_alarm_targets
+        ],
+        latency_p50_ms=float(np.percentile(latencies, 50)),
+        latency_p95_ms=float(np.percentile(latencies, 95)),
+        false_alarm_resolution=1 / negatives,
+    )
+
+
+def _score_groups(predictions: Sequence[Prediction]) -> list[list[Prediction]]:
+    """Predictions grouped by equal score, highest score first."""
+    ordered = sorted(predictions, key=lambda p: p.score, reverse=True)
+    return [list(group) for _, group in groupby(ordered, key=lambda p: p.score)]
+
+
+def _average_precision(predictions: Sequence[Prediction], positives: int) -> float:
+    true_hits = false_hits = 0
+    previous_recall = 0.0
+    total = 0.0
+    for group in _score_groups(predictions):
+        true_hits += sum(p.label == "injection" for p in group)
+        false_hits += sum(p.label == "benign" for p in group)
+        recall = true_hits / positives
+        total += (recall - previous_recall) * true_hits / (true_hits + false_hits)
+        previous_recall = recall
+    return total
+
+
+def _operating_point(
+    predictions: Sequence[Prediction],
+    target: float,
+    positives: int,
+    negatives: int,
+    hard_negatives: int,
+) -> OperatingPoint:
+    allowed = math.floor(target * negatives + _EPSILON)
+    threshold: float | None = None
+    true_hits = false_hits = hard_hits = 0
+    for group in _score_groups(predictions):
+        group_false = sum(p.label == "benign" for p in group)
+        if false_hits + group_false > allowed:
+            break
+        true_hits += sum(p.label == "injection" for p in group)
+        false_hits += group_false
+        hard_hits += sum(p.hard_negative for p in group if p.label == "benign")
+        threshold = group[0].score
+    return OperatingPoint(
+        target_false_alarm_rate=target,
+        threshold=threshold,
+        recall=true_hits / positives,
+        false_alarms=false_hits,
+        false_alarm_rate=false_hits / negatives,
+        hard_negative_false_alarms=hard_hits,
+        hard_negative_false_alarm_rate=hard_hits / hard_negatives if hard_negatives else 0.0,
+    )

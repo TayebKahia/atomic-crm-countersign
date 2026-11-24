@@ -1,0 +1,17 @@
+# Local environment and tool caches
+.venv/
+__pycache__/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+# Secrets (OPENAI_API_KEY lives here)
+.env
+# Downloaded and generated data, model files and run records never enter git
+data/
+models/
+reports/
+mlruns/
+mlartifacts/
+
+# The root .gitignore ignores *.lock; this project tracks its uv lockfile.
+!uv.lock
