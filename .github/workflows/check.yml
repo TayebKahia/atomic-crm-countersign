@@ -118,6 +118,33 @@ jobs:
             - name: 🔎 Unit Tests on the core package
               run: CI=1 npm run test:unit:core -- --run
 
+    test-detector:
+        name: 🛡️ Countersign detector
+        runs-on: ubuntu-latest
+        timeout-minutes: 10
+        if: ${{ !github.event.pull_request.draft || github.event_name == 'push' }}
+        defaults:
+            run:
+                working-directory: detector
+        steps:
+            - name: 📥 Checkout repo
+              uses: actions/checkout@v7
+
+            - name: ⚙️ Setup uv
+              uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+
+            - name: 📥 Download deps
+              run: uv sync --locked --python 3.12
+
+            - name: 🔬 Ruff
+              run: uv run ruff check . && uv run ruff format --check .
+
+            - name: 🏷️ Mypy
+              run: uv run mypy src tests
+
+            - name: 🔎 Pytest
+              run: uv run pytest -v
+
     e2e-test:
       timeout-minutes: 10
       runs-on: ubuntu-latest
