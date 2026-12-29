@@ -1,2 +1,2 @@
-"""The frozen test set: built from outside sources and hand-written templates only,
-never from a language model (DECISIONS Q21, Q36)."""
+"""The frozen test set: outside sources, scripted templates and 60 notes recorded under their
+author's name, never text from the training-data writer (DECISIONS Q21, Q36, Q40)."""

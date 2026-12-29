@@ -36,3 +36,17 @@ class DetectorSettings(BaseSettings):
     @property
     def reports_dir(self) -> Path:
         return self.detector_data_dir / "reports"
+
+    @property
+    def pilot_path(self) -> Path:
+        return self.generated_dir / "pilot.jsonl"
+
+    @property
+    def written_csv(self) -> Path:
+        """The 60 notes written for the test set (DECISIONS T04-1), outside git."""
+        return self.detector_data_dir / "written" / "written_notes.csv"
+
+    @property
+    def audit_dir(self) -> Path:
+        """The blind audit sheets, the sample record and the result (T04-2), outside git."""
+        return self.detector_data_dir / "audit"

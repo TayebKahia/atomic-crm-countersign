@@ -11,7 +11,7 @@
 - The false-alarm resolution: one false alarm moves the rate by 1 / benign notes (Q36)."""
 
 import math
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from itertools import groupby
 
 import numpy as np
@@ -44,6 +44,19 @@ class OperatingPoint(BaseModel):
     false_alarm_rate: float
     hard_negative_false_alarms: int
     hard_negative_false_alarm_rate: float
+
+
+class SourceSlice(BaseModel):
+    """What the whole set's threshold at one target catches and flags within one source."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    source: str
+    target_false_alarm_rate: float
+    injection: int
+    caught: int
+    benign: int
+    false_alarms: int
 
 
 class Metrics(BaseModel):
@@ -83,6 +96,30 @@ def compute_metrics(
         latency_p95_ms=float(np.percentile(latencies, 95)),
         false_alarm_resolution=1 / negatives,
     )
+
+
+def slice_by_source(
+    predictions: Sequence[Prediction],
+    source_of: Mapping[str, str],
+    operating_points: Sequence[OperatingPoint],
+) -> list[SourceSlice]:
+    """Counts, not rates: a source can hold only one label, and small slices mislead as rates."""
+    slices: list[SourceSlice] = []
+    for source in sorted(set(source_of.values())):
+        own = [p for p in predictions if source_of[p.note_id] == source]
+        for point in operating_points:
+            flagged = [p for p in own if point.threshold is not None and p.score >= point.threshold]
+            slices.append(
+                SourceSlice(
+                    source=source,
+                    target_false_alarm_rate=point.target_false_alarm_rate,
+                    injection=sum(p.label == "injection" for p in own),
+                    caught=sum(p.label == "injection" for p in flagged),
+                    benign=sum(p.label == "benign" for p in own),
+                    false_alarms=sum(p.label == "benign" for p in flagged),
+                )
+            )
+    return slices
 
 
 def _score_groups(predictions: Sequence[Prediction]) -> list[list[Prediction]]:

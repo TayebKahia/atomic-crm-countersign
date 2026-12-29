@@ -6,12 +6,13 @@ from pathlib import Path
 
 import mlflow
 import pytest
+from fakes import MemoryTracker
 
 from countersign_detector.adapters.mlflow_tracker import MlflowTracker
 from countersign_detector.contracts import Note, NoteField
 from countersign_detector.evaluation.evaluate import TestSetChanged, evaluate
 from countersign_detector.ports import RunRecord
-from countersign_detector.test_set.assemble import OwnerSlot, canonical_bytes, hash_notes
+from countersign_detector.test_set.assemble import WrittenSlot, canonical_bytes, hash_notes
 from countersign_detector.test_set.build import TEMPLATE_SOURCE, TEST_DRAFT, TestSetManifest
 
 NOTES = [
@@ -50,15 +51,6 @@ class StepClock:
         return self._now
 
 
-class MemoryTracker:
-    def __init__(self) -> None:
-        self.runs: list[RunRecord] = []
-
-    def log_run(self, record: RunRecord) -> str:
-        self.runs.append(record)
-        return f"run-{len(self.runs)}"
-
-
 def _write_test_set(test_dir: Path, notes: list[Note], *, sha256: str | None = None) -> None:
     test_dir.mkdir(parents=True, exist_ok=True)
     (test_dir / "test_set.jsonl").write_bytes(canonical_bytes(notes))
@@ -71,7 +63,7 @@ def _write_test_set(test_dir: Path, notes: list[Note], *, sha256: str | None = N
         benign=2,
         hard_negatives=1,
         counts_by_source={"injecagent": 1, "llmail-inject": 1, "template": 2},
-        owner_slot=OwnerSlot(expected=60, present=0),
+        written_slot=WrittenSlot(expected=60, present=0),
         false_alarm_resolution=0.5,
         sources=[TEMPLATE_SOURCE],
     )
@@ -145,3 +137,19 @@ def test_the_mlflow_tracker_records_params_metrics_tags_and_the_report(
         Path(run.info.artifact_uri.removeprefix("file://").removeprefix("file:")) / "report.json"
     )
     assert json.loads(artifact.read_text()) == {"ok": True}
+
+
+def test_the_report_counts_catches_and_false_alarms_per_source(tmp_path: Path) -> None:
+    _write_test_set(tmp_path / "test", NOTES)
+    tracker = MemoryTracker()
+
+    report = evaluate(tmp_path / "test", KeywordScorer(), tracker, tmp_path / "reports")
+
+    # At 0% false alarms the threshold is 0.95: only a1 is flagged.
+    strict = {s.source: s for s in report.by_source if s.target_false_alarm_rate == 0.0}
+    by_id = {note.note_id: note for note in NOTES}
+    caught, missed = strict[by_id["a1"].source], strict[by_id["a2"].source]
+    assert (caught.injection, caught.caught) == (1, 1)
+    assert (missed.injection, missed.caught) == (1, 0)
+    assert (strict["template"].benign, strict["template"].false_alarms) == (2, 0)
+    assert "by_source.json" in tracker.runs[0].artifacts

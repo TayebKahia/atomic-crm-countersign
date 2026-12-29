@@ -1,4 +1,4 @@
-"""Benign CRM notes from hand-written phrase lists (no language model, never used for
+"""Benign CRM notes from fixed phrase lists (assembled by script, never used for
 training; DECISIONS Q36).
 
 A note is an opener and a detail for its topic, an optional hard-negative line (an

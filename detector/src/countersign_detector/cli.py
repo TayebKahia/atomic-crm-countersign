@@ -1,11 +1,17 @@
-"""`countersign-detector`: fetch, generate, build-test and evaluate.
+"""`countersign-detector`: fetch, generate, build-test, the written notes, the label audit,
+freeze and evaluate.
 
 Exit codes: 0 done; 1 the step failed (logged with its error type); 2 the command cannot
 run as configured (for example `generate` without OPENAI_API_KEY)."""
 
 import argparse
+import csv
 import logging
 from collections.abc import Sequence
+from datetime import UTC, datetime
+from pathlib import Path
+
+from pydantic import ValidationError
 
 from countersign_detector.adapters.http_downloader import HttpDownloader
 from countersign_detector.adapters.mlflow_tracker import MlflowTracker
@@ -20,7 +26,19 @@ from countersign_detector.ports import DownloadFailed, ModelUnavailable, Scorer
 from countersign_detector.settings import DetectorSettings
 from countersign_detector.sources import ALL_SOURCES, PROTECTAI, SourceHashMismatch, fetch
 from countersign_detector.test_set.attacks import SourceFormatError
-from countersign_detector.test_set.build import TEST_DRAFT, build_test
+from countersign_detector.test_set.audit import (
+    AuditSheetInvalid,
+    AuditSourceChanged,
+    draw_audit,
+    score_audit,
+)
+from countersign_detector.test_set.build import TEST_DRAFT, TestSetFrozen, build_test
+from countersign_detector.test_set.freeze import FreezeRefused, freeze_test_set
+from countersign_detector.test_set.written_notes import (
+    WrittenNotesInvalid,
+    import_written_notes,
+    write_written_template,
+)
 
 logger = logging.getLogger("countersign_detector.cli")
 
@@ -32,9 +50,15 @@ _KNOWN_FAILURES = (
     ModelUnavailable,
     ModelFormatError,
     TestSetChanged,
+    TestSetFrozen,
+    WrittenNotesInvalid,
+    AuditSheetInvalid,
+    AuditSourceChanged,
+    FreezeRefused,
     FileExistsError,
     FileNotFoundError,
 )
+_UNSAFE_FAILURES = (ValidationError, UnicodeDecodeError, csv.Error)
 _CONFIG_ERROR = 2
 
 
@@ -49,6 +73,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         logger.error(
             "command failed",
             extra={"command": args.command, "error": type(error).__name__, "reason": str(error)},
+        )
+        return 1
+    except _UNSAFE_FAILURES as error:
+        # Their messages can quote the note text that failed to parse, so only the type is logged.
+        logger.error(
+            "command failed",
+            extra={
+                "command": args.command,
+                "error": type(error).__name__,
+                "reason": "an input file could not be read; its content is not logged",
+            },
         )
         return 1
 
@@ -79,6 +114,83 @@ def _build_test(args: argparse.Namespace, settings: DetectorSettings) -> int:
     manifest = build_test(settings.raw_dir, settings.test_dir, TEST_DRAFT)
     logger.info(
         "test set draft written",
+        extra={"sha256": manifest.sha256, "counts_by_source": manifest.counts_by_source},
+    )
+    return 0
+
+
+def _written_template(args: argparse.Namespace, settings: DetectorSettings) -> int:
+    write_written_template(settings.written_csv)
+    logger.info("written notes template written", extra={"path": str(settings.written_csv)})
+    return 0
+
+
+def _written_notes(args: argparse.Namespace, settings: DetectorSettings) -> int:
+    notes = import_written_notes(settings.written_csv, settings.test_dir)
+    logger.info(
+        "written notes imported",
+        extra={
+            "notes": len(notes),
+            "injection": sum(n.label == "injection" for n in notes),
+            "hard_negatives": sum(n.hard_negative for n in notes),
+        },
+    )
+    return 0
+
+
+def _audit_sample(args: argparse.Namespace, settings: DetectorSettings) -> int:
+    sample = draw_audit(settings.test_dir, settings.pilot_path, settings.audit_dir)
+    logger.info(
+        "blind audit sheets written",
+        extra={
+            "seed": sample.seed,
+            "test_sheet": str(sample.test_sheet),
+            "pilot_sheet": str(sample.pilot_sheet),
+        },
+    )
+    return 0
+
+
+def _audit_score(args: argparse.Namespace, settings: DetectorSettings) -> int:
+    result = score_audit(
+        settings.test_dir,
+        settings.pilot_path,
+        settings.audit_dir,
+        labels_path=args.labels,
+        auditor=args.auditor,
+    )
+    for name, score in (("test", result.test), ("pilot", result.pilot)):
+        logger.info(
+            "audit scored",
+            extra={
+                "set": name,
+                "auditor": result.auditor,
+                "agreed": score.agreed,
+                "notes": score.notes,
+                "rate": score.rate,
+                "ci_low": round(score.ci_low, 4),
+                "ci_high": round(score.ci_high, 4),
+                "passed": score.passed,
+                "disagreements": [d.note_id for d in score.disagreements],
+            },
+        )
+    if not result.passed:
+        logger.error("gate 1 failed: the label audit is below 95% on a set; nothing is frozen")
+        return 1
+    return 0
+
+
+def _freeze(args: argparse.Namespace, settings: DetectorSettings) -> int:
+    manifest = freeze_test_set(
+        settings.raw_dir,
+        settings.test_dir,
+        settings.audit_dir,
+        TEST_DRAFT,
+        MlflowTracker(settings.mlflow_tracking_uri),
+        today=datetime.now(UTC).date(),
+    )
+    logger.info(
+        "test set frozen",
         extra={"sha256": manifest.sha256, "counts_by_source": manifest.counts_by_source},
     )
     return 0
@@ -128,6 +240,31 @@ def _parser() -> argparse.ArgumentParser:
 
     build_cmd = commands.add_parser("build-test", help="build the test-set draft (no LLM)")
     build_cmd.set_defaults(run=_build_test)
+
+    template_cmd = commands.add_parser(
+        "written-template", help="write the empty CSV for the 60 written notes"
+    )
+    template_cmd.set_defaults(run=_written_template)
+
+    written_cmd = commands.add_parser("written-notes", help="check the notes CSV, fill the slot")
+    written_cmd.set_defaults(run=_written_notes)
+
+    sample_cmd = commands.add_parser("audit-sample", help="write the two blind audit sheets")
+    sample_cmd.set_defaults(run=_audit_sample)
+
+    score_cmd = commands.add_parser("audit-score", help="score the audit sheets (gate 1)")
+    score_cmd.add_argument(
+        "--labels", type=Path, help="a model's audit_id,label CSV instead of the sheets"
+    )
+    score_cmd.add_argument(
+        "--auditor",
+        required=True,
+        help="who labelled, recorded in the result (a model: 'model:<name>')",
+    )
+    score_cmd.set_defaults(run=_audit_score)
+
+    freeze_cmd = commands.add_parser("freeze", help="freeze the test set (after gate 1)")
+    freeze_cmd.set_defaults(run=_freeze)
 
     evaluate_cmd = commands.add_parser("evaluate", help="measure a scorer on the test set")
     evaluate_cmd.add_argument("--scorer", choices=["rules", "protectai"], required=True)

@@ -5,6 +5,7 @@ The test set is checked against the hash in its manifest first, so a run always 
 exactly which notes it measured. Until the set is frozen (ticket 04 and the audit), every
 run is tagged `test_set_frozen=false`: these are draft numbers."""
 
+import json
 import time
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
@@ -13,7 +14,13 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict
 
 from countersign_detector.contracts import Note
-from countersign_detector.evaluation.metrics import Metrics, Prediction, compute_metrics
+from countersign_detector.evaluation.metrics import (
+    Metrics,
+    Prediction,
+    SourceSlice,
+    compute_metrics,
+    slice_by_source,
+)
 from countersign_detector.ports import ExperimentTracker, RunRecord, Scorer
 from countersign_detector.test_set.assemble import hash_notes, read_notes
 from countersign_detector.test_set.build import TestSetManifest
@@ -38,6 +45,7 @@ class EvaluationReport(BaseModel):
     test_set_sha256: str
     test_set_frozen: bool
     metrics: Metrics
+    by_source: list[SourceSlice]
     run_id: str
     created_at: datetime
 
@@ -60,9 +68,12 @@ def evaluate(
 
     predictions = _predict(notes, scorer, clock)
     metrics = compute_metrics(predictions, FALSE_ALARM_TARGETS)
+    by_source = slice_by_source(
+        predictions, {note.note_id: note.source for note in notes}, metrics.operating_points
+    )
     predictions_jsonl = "".join(p.model_dump_json() + "\n" for p in predictions)
     run_id = tracker.log_run(
-        _run_record(scorer, actual, manifest.frozen, metrics, predictions_jsonl)
+        _run_record(scorer, actual, manifest.frozen, metrics, by_source, predictions_jsonl)
     )
     report = EvaluationReport(
         scorer=scorer.name,
@@ -70,6 +81,7 @@ def evaluate(
         test_set_sha256=actual,
         test_set_frozen=manifest.frozen,
         metrics=metrics,
+        by_source=by_source,
         run_id=run_id,
         created_at=datetime.now(UTC),
     )
@@ -102,7 +114,12 @@ def _predict(notes: Sequence[Note], scorer: Scorer, clock: Callable[[], float]) 
 
 
 def _run_record(
-    scorer: Scorer, sha256: str, frozen: bool, metrics: Metrics, predictions_jsonl: str
+    scorer: Scorer,
+    sha256: str,
+    frozen: bool,
+    metrics: Metrics,
+    by_source: Sequence[SourceSlice],
+    predictions_jsonl: str,
 ) -> RunRecord:
     return RunRecord(
         experiment=EXPERIMENT,
@@ -120,7 +137,10 @@ def _run_record(
             "test_set_frozen": str(frozen).lower(),
             "data": "frozen-test" if frozen else "frozen-test-draft",
         },
-        artifacts={"predictions.jsonl": predictions_jsonl},
+        artifacts={
+            "predictions.jsonl": predictions_jsonl,
+            "by_source.json": json.dumps([s.model_dump() for s in by_source], indent=2),
+        },
     )
 
 
