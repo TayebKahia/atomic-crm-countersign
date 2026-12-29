@@ -158,15 +158,24 @@ def latency_name(report: RunReport) -> str:
     return f"{report.candidate}:{report.chosen.artifact}"
 
 
-def choose_entrants(reports: Sequence[RunReport], latency: LatencyReport) -> list[Entrant]:
+def choose_entrants(
+    reports: Sequence[RunReport], latency: LatencyReport, *, accuracy_only: bool = False
+) -> list[Entrant]:
     """Try 1: the best candidate on validation among those fast enough. Try 2: the best of
-    the other candidate, or the next setup of the same one when the other is too slow."""
+    the other candidate, or the next setup of the same one when the other is too slow.
+
+    With `accuracy_only`, candidates that all failed gate 4 are still measured, to learn
+    whether the training data works (T05-5). Passing does not make them usable."""
     p95 = {model.name: model.p95_ms for model in latency.models}
-    fast = [
-        runs for runs in best_runs(reports).values() if p95[latency_name(runs[0])] <= MAX_P95_MS
-    ]
+    ranked = list(best_runs(reports).values())
+    fast = [runs for runs in ranked if p95[latency_name(runs[0])] <= MAX_P95_MS]
     if not fast:
-        raise NoFastModel
+        if not accuracy_only:
+            raise NoFastModel
+        return [
+            _entrant(runs[0], f"accuracy only: over {MAX_P95_MS:.0f} ms, so not usable")
+            for runs in ranked
+        ]
     first = fast[0][0]
     second = fast[1][0] if len(fast) > 1 else fast[0][1]
     return [

@@ -399,7 +399,10 @@ def _latency(args: argparse.Namespace, settings: DetectorSettings) -> int:
 
 def _plan_tries(args: argparse.Namespace, settings: DetectorSettings) -> int:
     latency = LatencyReport.model_validate_json((settings.reports_dir / LATENCY_FILE).read_text())
-    plan = plan_tries(settings.tries_dir, choose_entrants(read_runs(settings.models_dir), latency))
+    entrants = choose_entrants(
+        read_runs(settings.models_dir), latency, accuracy_only=args.accuracy_only
+    )
+    plan = plan_tries(settings.tries_dir, entrants)
     for number, entrant in enumerate(plan.entrants, start=1):
         logger.info("try planned", extra={"try": number, **entrant.model_dump()})
     return 0
@@ -500,6 +503,11 @@ def _parser() -> argparse.ArgumentParser:
     latency_cmd.set_defaults(run=_latency)
 
     plan_cmd = commands.add_parser("plan-tries", help="write down gate 3's two tries, once")
+    plan_cmd.add_argument(
+        "--accuracy-only",
+        action="store_true",
+        help="plan tries even though every candidate failed gate 4",
+    )
     plan_cmd.set_defaults(run=_plan_tries)
 
     try_cmd = commands.add_parser("try", help="score one planned try on the frozen test (gate 3)")

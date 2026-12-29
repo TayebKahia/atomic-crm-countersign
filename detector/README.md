@@ -26,7 +26,7 @@ uv run countersign-detector fetch --source nemotron --source agentic5k --source 
 uv run countersign-detector build-training             # leakage check, split, spike sample, manifest
 uv run countersign-detector train --candidate minilm-l12 --data <hash>  # one setup, judged on validation
 uv run countersign-detector latency --data <hash>      # CPU latency of every model, one session
-uv run countersign-detector plan-tries                 # write down the two tries, once
+uv run countersign-detector plan-tries                 # write down the two tries, once (--accuracy-only if all are too slow)
 uv run countersign-detector try --number 1             # score one planned try on the frozen test
 ```
 

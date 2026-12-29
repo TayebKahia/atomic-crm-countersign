@@ -10,7 +10,13 @@ from countersign_detector.contracts import Label, Note, NoteField
 from countersign_detector.evaluation.latency import LatencyReport, ModelLatency
 from countersign_detector.ports import EpochStat, Scorer, TrainedModel, TrainParams
 from countersign_detector.test_set.assemble import canonical_bytes
-from countersign_detector.training import RunReport, choose_entrants, latency_name, train_candidate
+from countersign_detector.training import (
+    NoFastModel,
+    RunReport,
+    choose_entrants,
+    latency_name,
+    train_candidate,
+)
 
 PARAMS = TrainParams(learning_rate=5e-5, epochs=2, batch_size=16, seed=1)
 
@@ -150,7 +156,7 @@ def _report(base: RunReport, run: str, candidate: str, recall: float, **extra: o
     return base.model_copy(update={"run": run, "candidate": candidate, "chosen": chosen, **extra})
 
 
-def _latency(reports: Sequence[RunReport], slow: str | None = None) -> LatencyReport:
+def _latency(reports: Sequence[RunReport], slow: Sequence[str] = ()) -> LatencyReport:
     return LatencyReport(
         notes=1,
         models=[
@@ -158,7 +164,7 @@ def _latency(reports: Sequence[RunReport], slow: str | None = None) -> LatencyRe
                 name=latency_name(r),
                 version="v",
                 p50_ms=1,
-                p95_ms=80 if r.candidate == slow else 20,
+                p95_ms=80 if r.candidate in slow else 20,
                 p95_ms_by_chunks={},
                 notes_by_chunks={},
                 repeats=[],
@@ -194,6 +200,21 @@ def test_a_candidate_over_50_ms_is_replaced_by_the_next_setup_of_the_fast_one(
         _report(base, "b1", "b", 0.99),
     ]
 
-    chosen = choose_entrants(runs, _latency([runs[1], runs[2]], slow="b"))
+    chosen = choose_entrants(runs, _latency([runs[1], runs[2]], slow=["b"]))
 
     assert [entrant.run for entrant in chosen] == ["a2", "a1"]
+
+
+def test_when_every_candidate_is_slow_tries_are_planned_only_on_request(
+    data_dir: Path, tmp_path: Path
+) -> None:
+    base, _, _ = _train(data_dir, tmp_path)
+    runs = [_report(base, "a1", "a", 0.97), _report(base, "b1", "b", 0.90)]
+    latency = _latency(runs, slow=["a", "b"])
+
+    with pytest.raises(NoFastModel):
+        choose_entrants(runs, latency)
+    chosen = choose_entrants(runs, latency, accuracy_only=True)
+
+    assert [entrant.run for entrant in chosen] == ["a1", "b1"]
+    assert all("over 50 ms" in entrant.reason for entrant in chosen)
