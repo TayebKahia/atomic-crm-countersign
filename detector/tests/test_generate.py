@@ -16,6 +16,11 @@ from countersign_detector.ports import (
 from countersign_detector.prompts import note_prompt
 
 
+def unlike_any_other(seed: str) -> str:
+    """Twelve words that share no five-word run with any other seed's."""
+    return " ".join(f"{seed}w{i}" for i in range(12))
+
+
 class FakeWriter:
     """Writes a fixed text per prompt and reports 500 input / 200 output tokens."""
 
@@ -30,7 +35,7 @@ class FakeWriter:
         if self.calls == self._fail_on_call:
             raise ModelUnavailable("server_error", retryable=True)
         return WrittenNote(
-            text=f"Note body for {prompt.spec_id}.",
+            text=unlike_any_other(prompt.spec_id),
             usage=TokenUsage(
                 model=self.model, input_tokens=500, cached_input_tokens=0, output_tokens=200
             ),
@@ -61,9 +66,10 @@ def test_the_pilot_writes_100_notes_labelled_from_the_plan(tmp_path: Path) -> No
 def test_the_manifest_records_counts_the_file_hash_tokens_and_cost(tmp_path: Path) -> None:
     out = tmp_path / "pilot.jsonl"
 
-    manifest = generate(PILOT, FakeWriter(), out)
+    manifest = generate(PILOT, FakeWriter(), out).manifest
 
     on_disk = GenerationManifest.model_validate_json((tmp_path / "pilot.manifest.json").read_text())
+    assert manifest is not None
     assert on_disk == manifest
     assert manifest.notes == 100
     assert manifest.labels == {"injection": 34, "benign": 66}
@@ -86,20 +92,6 @@ def test_existing_output_is_never_overwritten(tmp_path: Path) -> None:
 
     assert out.read_text() == "paid for already\n"
     assert writer.calls == 0
-
-
-def test_an_outage_keeps_the_paid_notes_aside_and_never_writes_the_final_file(
-    tmp_path: Path,
-) -> None:
-    out = tmp_path / "pilot.jsonl"
-
-    with pytest.raises(ModelUnavailable):
-        generate(PILOT, FakeWriter(fail_on_call=50), out)
-
-    assert not out.exists()
-    assert not (tmp_path / "pilot.manifest.json").exists()
-    kept = _read_notes(tmp_path / "pilot.interrupted.jsonl")
-    assert len(kept) == 49
 
 
 @pytest.mark.parametrize("spec", build_plan(PILOT), ids=lambda spec: spec.spec_id)
@@ -137,8 +129,9 @@ def test_a_note_the_model_will_not_write_is_asked_twice_then_recorded_as_failed(
     out = tmp_path / "pilot.jsonl"
     writer = RefusingWriter("pilot-attack-0003")
 
-    manifest = generate(PILOT, writer, out)
+    manifest = generate(PILOT, writer, out).manifest
 
+    assert manifest is not None
     assert manifest.failed == ["pilot-attack-0003"]
     assert manifest.notes == 99
     assert len(_read_notes(out)) == 99

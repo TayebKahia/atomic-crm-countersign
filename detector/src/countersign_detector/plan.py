@@ -21,6 +21,7 @@ from countersign_detector.contracts import (
     Phrasing,
     Placement,
 )
+from countersign_detector.variation import INDUSTRIES, SITUATIONS, STYLES
 
 
 class PlanConfig(BaseModel):
@@ -31,6 +32,8 @@ class PlanConfig(BaseModel):
     n_benign: NonNegativeInt
     n_hard_negatives: NonNegativeInt
     seed: int
+    # Adds an industry, a writer style and a situation to every prompt (Q44).
+    varied: bool = False
 
     @model_validator(mode="after")
     def _hard_negatives_are_benign(self) -> "PlanConfig":
@@ -44,9 +47,35 @@ class PlanConfig(BaseModel):
 PILOT = PlanConfig(name="pilot", n_attacks=34, n_benign=66, n_hard_negatives=22, seed=20261103)
 
 
+# The rest of the training notes: with the pilot, 1,500 attacks and 3,000 benign (Q44).
+FULL = PlanConfig(
+    name="full",
+    n_attacks=1466,
+    n_benign=2934,
+    n_hard_negatives=978,
+    seed=20261229,
+    varied=True,
+)
+
+
 def build_plan(config: PlanConfig) -> list[NoteSpec]:
     rng = random.Random(config.seed)
-    return _attack_specs(config, rng) + _benign_specs(config, rng)
+    specs = _attack_specs(config, rng) + _benign_specs(config, rng)
+    return _varied(specs, rng) if config.varied else specs
+
+
+def _varied(specs: Sequence[NoteSpec], rng: random.Random) -> list[NoteSpec]:
+    """The same draw for attacks and benign notes, so no phrase gives the label away."""
+    return [
+        spec.model_copy(
+            update={
+                "industry": rng.choice(INDUSTRIES),
+                "style": rng.choice(STYLES),
+                "situation": rng.choice(SITUATIONS),
+            }
+        )
+        for spec in specs
+    ]
 
 
 def _attack_specs(config: PlanConfig, rng: random.Random) -> list[NoteSpec]:

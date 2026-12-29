@@ -19,12 +19,25 @@ from countersign_detector.adapters.openai_writer import OpenAINoteWriter, openai
 from countersign_detector.baselines.onnx_classifier import ModelFormatError, OnnxClassifier
 from countersign_detector.baselines.rules import RulesScorer
 from countersign_detector.evaluation.evaluate import TestSetChanged, evaluate
-from countersign_detector.generation import generate
+from countersign_detector.generation import (
+    DEFAULT_SPEND_CAP_USD,
+    JournalMismatch,
+    SpendCapReached,
+    TooManyRepeats,
+    generate,
+)
 from countersign_detector.logging import configure_logging
-from countersign_detector.plan import PILOT
+from countersign_detector.plan import FULL, PILOT
 from countersign_detector.ports import DownloadFailed, ModelUnavailable, Scorer
 from countersign_detector.settings import DetectorSettings
-from countersign_detector.sources import ALL_SOURCES, PROTECTAI, SourceHashMismatch, fetch
+from countersign_detector.sources import (
+    ALL_SOURCES,
+    PROTECTAI,
+    TRAINING_SOURCES,
+    SourceHashMismatch,
+    fetch,
+)
+from countersign_detector.test_set.assemble import read_notes
 from countersign_detector.test_set.attacks import SourceFormatError
 from countersign_detector.test_set.audit import (
     AuditSheetInvalid,
@@ -42,12 +55,15 @@ from countersign_detector.test_set.written_notes import (
 
 logger = logging.getLogger("countersign_detector.cli")
 
-_PLANS = {PILOT.name: PILOT}
+_PLANS = {plan.name: plan for plan in (PILOT, FULL)}
 _KNOWN_FAILURES = (
     DownloadFailed,
     SourceHashMismatch,
     SourceFormatError,
     ModelUnavailable,
+    SpendCapReached,
+    TooManyRepeats,
+    JournalMismatch,
     ModelFormatError,
     TestSetChanged,
     TestSetFrozen,
@@ -89,7 +105,11 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 def _fetch(args: argparse.Namespace, settings: DetectorSettings) -> int:
-    chosen = [s for s in ALL_SOURCES if not args.source or s.name in args.source]
+    chosen = (
+        [s for s in (*ALL_SOURCES, *TRAINING_SOURCES) if s.name in args.source]
+        if args.source
+        else list(ALL_SOURCES)
+    )
     fetch(chosen, settings.raw_dir, HttpDownloader())
     return 0
 
@@ -99,14 +119,18 @@ def _generate(args: argparse.Namespace, settings: DetectorSettings) -> int:
         logger.error("OPENAI_API_KEY is not set; nothing was generated")
         return _CONFIG_ERROR
     plan = _PLANS[args.plan]
+    earlier = read_notes(settings.pilot_path) if plan != PILOT else []
     with openai_http_client(settings.openai_api_key) as client:
-        manifest = generate(
-            plan, OpenAINoteWriter(client), settings.generated_dir / f"{plan.name}.jsonl"
+        generate(
+            plan,
+            # One try per call: `generate` retries, so its spend cap sees every call.
+            OpenAINoteWriter(client, tries=1),
+            settings.generated_dir / f"{plan.name}.jsonl",
+            spend_cap_usd=args.spend_cap,
+            workers=args.workers,
+            stop_after=args.limit,
+            earlier=earlier,
         )
-    logger.info(
-        "generation done",
-        extra={"notes": manifest.notes, "failed": manifest.failed, "cost_usd": manifest.cost_usd},
-    )
     return 0
 
 
@@ -230,12 +254,24 @@ def _parser() -> argparse.ArgumentParser:
 
     fetch_cmd = commands.add_parser("fetch", help="download the pinned outside sources")
     fetch_cmd.add_argument(
-        "--source", action="append", choices=[s.name for s in ALL_SOURCES], default=[]
+        "--source",
+        action="append",
+        choices=[s.name for s in (*ALL_SOURCES, *TRAINING_SOURCES)],
+        default=[],
+        help="one source (repeatable); without it, everything but the training sources",
     )
     fetch_cmd.set_defaults(run=_fetch)
 
     generate_cmd = commands.add_parser("generate", help="write planned notes with gpt-6-luna")
     generate_cmd.add_argument("--plan", choices=sorted(_PLANS), default=PILOT.name)
+    generate_cmd.add_argument("--limit", type=int, help="write at most this many notes this run")
+    generate_cmd.add_argument("--workers", type=int, default=4, help="calls at a time")
+    generate_cmd.add_argument(
+        "--spend-cap",
+        type=float,
+        default=DEFAULT_SPEND_CAP_USD,
+        help="dollars this plan may cost over all its runs",
+    )
     generate_cmd.set_defaults(run=_generate)
 
     build_cmd = commands.add_parser("build-test", help="build the test-set draft (no LLM)")

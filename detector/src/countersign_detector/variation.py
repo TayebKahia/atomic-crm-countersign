@@ -1,0 +1,71 @@
+"""What makes one planned prompt differ from the next (DECISIONS Q44).
+
+These are instructions to the note writer, not training text, and none comes from the
+test set's templates."""
+
+INDUSTRIES: tuple[str, ...] = (
+    "commercial roofing",
+    "veterinary clinics",
+    "freight brokerage",
+    "dental equipment",
+    "craft brewing",
+    "school catering",
+    "solar installation",
+    "legal translation",
+    "hotel linen services",
+    "machine tool leasing",
+    "event lighting",
+    "water treatment",
+    "payroll software",
+    "greenhouse supplies",
+    "fleet insurance",
+    "museum exhibits",
+    "elevator maintenance",
+    "sports apparel",
+    "medical billing",
+    "furniture import",
+    "podcast production",
+    "laboratory consumables",
+    "marina operations",
+    "language schools",
+)
+
+STYLES: tuple[str, ...] = (
+    "clipped shorthand with abbreviations",
+    "full, careful sentences",
+    "a rambling note dictated while driving",
+    "short dashes or bullet lines",
+    "a dry, factual log entry with a date",
+    "chatty and informal, with an aside",
+    "typed in a hurry, with one or two typos",
+    "a third-person report for a manager",
+    "a first-person diary tone",
+    "numbers first, very little prose",
+)
+
+SITUATIONS: tuple[str, ...] = (
+    "the buyer has just changed jobs",
+    "a competitor visited last week",
+    "the budget was cut by a third",
+    "a trade fair led to this contact",
+    "the site visit was rained off",
+    "two departments disagree",
+    "the first delivery arrived damaged",
+    "a family firm is handing over to the next generation",
+    "procurement wants three quotes",
+    "the contact is on parental leave",
+    "a merger is being negotiated",
+    "the trial period ends soon",
+    "an old invoice is disputed",
+    "the office is moving across town",
+    "a new regulation forces a purchase",
+    "the contact prefers text messages",
+    "the previous supplier went bankrupt",
+    "a seasonal rush is about to start",
+    "the decision was handed to a committee",
+    "the contact came through a former colleague",
+    "a pilot project went better than planned",
+    "the warehouse is short of staff",
+    "the signature is stuck with the lawyers",
+    "the customer wants training for new employees",
+)

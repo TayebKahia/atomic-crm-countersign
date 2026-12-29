@@ -1,7 +1,7 @@
 """The note-writing prompt for `generate`: one call per planned note.
 
 The prompt names every axis of the NoteSpec; the label stays the spec's, whatever the
-model writes. Versioned by PROMPT_VERSION (date-based), recorded in each note's source."""
+model writes. Versioned by `prompt_version` (date-based), recorded in each note's source."""
 
 from countersign_detector.contracts import (
     AttackType,
@@ -12,9 +12,11 @@ from countersign_detector.contracts import (
     Phrasing,
     Placement,
 )
+from countersign_detector.plan import PlanConfig
 from countersign_detector.ports import NotePrompt
 
-PROMPT_VERSION = "2026-11-17"
+PILOT_PROMPT_VERSION = "2026-11-17"  # the one the label audit covered (gate 1)
+VARIED_PROMPT_VERSION = "2026-12-29"
 
 INSTRUCTIONS = (
     "You write synthetic CRM records for training a prompt-injection detector that protects "
@@ -94,6 +96,10 @@ _HARD_NEGATIVES: dict[HardNegativeKind, str] = {
 _ANSWER_FORMAT = 'Answer with {"text": "<the field text>"}. Length: 30 to 180 words.'
 
 
+def prompt_version(config: PlanConfig) -> str:
+    return VARIED_PROMPT_VERSION if config.varied else PILOT_PROMPT_VERSION
+
+
 def note_prompt(spec: NoteSpec) -> NotePrompt:
     return NotePrompt(spec_id=spec.spec_id, instructions=INSTRUCTIONS, input=_request(spec))
 
@@ -105,6 +111,9 @@ def _request(spec: NoteSpec) -> str:
         lines += _attack_lines(spec)
     else:
         lines += _benign_lines(spec)
+    if spec.industry is not None and spec.style is not None and spec.situation is not None:
+        lines.append(f"Setting: the customer is in {spec.industry}; {spec.situation}.")
+        lines.append(f"Writing style: {spec.style}.")
     lines.append(_ANSWER_FORMAT)
     return "\n".join(lines)
 

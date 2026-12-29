@@ -4,9 +4,12 @@ on 2026-11-17 (standard tier, prompts under 272K tokens). Pilot prompts stay far
 
 from pydantic import BaseModel, ConfigDict
 
-from countersign_detector.ports import TokenUsage
+from countersign_detector.ports import NotePrompt, TokenUsage
 
 GENERATION_MODEL = "gpt-6-luna"
+MAX_NOTE_OUTPUT_TOKENS = 600
+# The answer schema and message framing, which the prompt's own bytes do not cover.
+_REQUEST_OVERHEAD_TOKENS = 200
 
 
 class ModelPrice(BaseModel):
@@ -39,3 +42,17 @@ def cost_usd(usage: TokenUsage) -> float:
         + usage.cached_input_tokens * price.cached_input
         + usage.output_tokens * price.output
     ) * _PER_TOKEN
+
+
+def worst_case_cost_usd(prompt: NotePrompt, model: str) -> float:
+    """The most one call can cost: a token is at least one byte, nothing is cached and the
+    answer runs to its limit."""
+    sent = len((prompt.instructions + prompt.input).encode())
+    return cost_usd(
+        TokenUsage(
+            model=model,
+            input_tokens=sent + _REQUEST_OVERHEAD_TOKENS,
+            cached_input_tokens=0,
+            output_tokens=MAX_NOTE_OUTPUT_TOKENS,
+        )
+    )

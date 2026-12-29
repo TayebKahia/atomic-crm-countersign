@@ -3,7 +3,9 @@
 Plain REST over httpx: one endpoint, so the reply shape in the contract tests is the whole
 contract. Each call times out after 30 s. A 5xx, a 429 rate limit, a timeout or a broken
 body is retried once (the SPEC's one retry); a bad key, a billing error or another 4xx is
-not, because waiting does not fix it. Requests are sent with `store: false`.
+not, because waiting does not fix it. `generate` passes `tries=1` and retries itself, so
+every call that may be billed is counted against its spend cap. Requests are sent with
+`store: false`.
 
 Logs and exceptions carry statuses, error types and token counts, never the note, the
 prompt or OpenAI's error message (which can quote the API key)."""
@@ -24,15 +26,19 @@ from countersign_detector.ports import (
     TokenUsage,
     WrittenNote,
 )
-from countersign_detector.pricing import GENERATION_MODEL, OPENAI_PRICES, UnpricedModelError
+from countersign_detector.pricing import (
+    GENERATION_MODEL,
+    MAX_NOTE_OUTPUT_TOKENS,
+    OPENAI_PRICES,
+    UnpricedModelError,
+)
 
 logger = logging.getLogger(__name__)
 
 OPENAI_BASE_URL = "https://api.openai.com/v1"
 CALL_TIMEOUT_SECONDS = 30.0
-_TRIES = 2
+DEFAULT_TRIES = 2
 _RETRY_DELAY_SECONDS = 2.0
-_MAX_OUTPUT_TOKENS = 600
 _BILLING_ERROR_TYPE = "insufficient_quota"
 
 _NOTE_SCHEMA: dict[str, Any] = {
@@ -64,6 +70,7 @@ class OpenAINoteWriter:
         client: httpx.Client,
         model: str = GENERATION_MODEL,
         *,
+        tries: int = DEFAULT_TRIES,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         # An unpriced model is refused before it can spend anything.
@@ -71,6 +78,7 @@ class OpenAINoteWriter:
             raise UnpricedModelError(model)
         self._client = client
         self._model = model
+        self._tries = tries
         self._sleep = sleep
 
     @property
@@ -91,7 +99,7 @@ class OpenAINoteWriter:
                 }
             },
             "reasoning": {"effort": "none"},
-            "max_output_tokens": _MAX_OUTPUT_TOKENS,
+            "max_output_tokens": MAX_NOTE_OUTPUT_TOKENS,
             "store": False,
         }
         response = self._post(body, prompt.spec_id)
@@ -114,7 +122,7 @@ class OpenAINoteWriter:
 
     def _post(self, body: dict[str, Any], spec_id: str) -> "_Response":
         reason = ""
-        for attempt in range(1, _TRIES + 1):
+        for attempt in range(1, self._tries + 1):
             outcome = self._attempt(body)
             if isinstance(outcome, _Response):
                 return outcome
@@ -125,7 +133,7 @@ class OpenAINoteWriter:
             )
             if not retryable:
                 raise ModelUnavailable(reason, retryable=False)
-            if attempt < _TRIES:
+            if attempt < self._tries:
                 self._sleep(_RETRY_DELAY_SECONDS)
         raise ModelUnavailable(reason, retryable=True)
 

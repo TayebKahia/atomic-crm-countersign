@@ -95,6 +95,10 @@ class NoteSpec(_Frozen):
     phrasing: Phrasing | None = None
     topic: BenignTopic | None = None
     hard_negative: HardNegativeKind | None = None
+    # The full plan's variation (Q44); empty in the pilot.
+    industry: str | None = None
+    style: str | None = None
+    situation: str | None = None
 
 
 class Note(_Frozen):

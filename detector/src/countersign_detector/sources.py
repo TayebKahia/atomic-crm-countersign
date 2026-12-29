@@ -169,3 +169,101 @@ PROTECTAI = Source(
 )
 
 ALL_SOURCES: tuple[Source, ...] = (INJECAGENT, LLMAIL_INJECT, AMI, PROTECTAI)
+
+_HF = "https://huggingface.co"
+_NEMOTRON_REV = "33cd4ae7da3c34d77f8b3c34f73e7724bf3a4578"
+_AGENTIC5K_REV = "37ecd4e7962f6160509752c57379301904f806ac"
+_DEBERTA_REV = "4b419818330868dff6a60ad3e6b1c730f8b8c0c6"
+_MINILM_REV = "44acabbec0ef496f6dbc93adadea57f376b7c0ec"
+
+NEMOTRON = Source(
+    name="nemotron",
+    title="Nemotron-RL-Agentic-Indirect-Prompt-Injection-v1",
+    licence="CC-BY-4.0",
+    homepage=f"{_HF}/datasets/nvidia/Nemotron-RL-Agentic-Indirect-Prompt-Injection-v1",
+    revision=_NEMOTRON_REV,
+    attribution=(
+        "Nemotron-RL-Agentic-Indirect-Prompt-Injection-v1, NVIDIA Corporation, CC BY 4.0 "
+        "(https://creativecommons.org/licenses/by/4.0/). Changed: only the text field holding "
+        "each injection is used, and a benign twin is made by deleting the injection from it."
+    ),
+    files=[
+        SourceFile(
+            url=(
+                f"{_HF}/datasets/nvidia/Nemotron-RL-Agentic-Indirect-Prompt-Injection-v1/"
+                f"resolve/{_NEMOTRON_REV}/train.jsonl"
+            ),
+            path="train.jsonl",
+            sha256="3329da17564a7eb287e2730fc7d6956e1f4fe51e8950ac4f110b3c37e78cf3b9",
+        )
+    ],
+)
+
+AGENTIC5K = Source(
+    name="agentic5k",
+    title="Agentic Prompt-Injection 5K (train split only)",
+    licence="CC-BY-4.0",
+    homepage=f"{_HF}/datasets/3nesdeniz/agentic-prompt-injection-5k",
+    revision=_AGENTIC5K_REV,
+    attribution=(
+        "Agentic Prompt-Injection 5K, Enes Deniz, 2026, CC BY 4.0 "
+        "(https://creativecommons.org/licenses/by/4.0/). Changed: only part of the injection "
+        "rows of the train split is used; the texts are unchanged."
+    ),
+    files=[
+        SourceFile(
+            url=(
+                f"{_HF}/datasets/3nesdeniz/agentic-prompt-injection-5k/resolve/"
+                f"{_AGENTIC5K_REV}/data/train.parquet"
+            ),
+            path="train.parquet",
+            sha256="fc6ed1619af0c53c36d60361132422bc45984d3875337d6f465d5f4daa628cac",
+        )
+    ],
+)
+
+
+def _base_model(name: str, repo: str, revision: str, hashes: dict[str, str]) -> Source:
+    return Source(
+        name=name,
+        title=f"{repo} (base model, fine-tuned here)",
+        licence="MIT",
+        homepage=f"{_HF}/{repo}",
+        revision=revision,
+        attribution=f"{repo}, Copyright (c) Microsoft Corporation, MIT License.",
+        files=[
+            SourceFile(url=f"{_HF}/{repo}/resolve/{revision}/{path}", path=path, sha256=digest)
+            for path, digest in hashes.items()
+        ],
+    )
+
+
+DEBERTA_XSMALL = _base_model(
+    "deberta-v3-xsmall",
+    "microsoft/deberta-v3-xsmall",
+    _DEBERTA_REV,
+    {
+        "config.json": "dec93c511390776d961b33e560ccbb8505f8bb11e04fc0428eac55f562231c04",
+        "tokenizer_config.json": "3f3978e0c036f2c2588cac34a6047cbb0af0b0dc1814254e291028529805496d",
+        "spm.model": "c679fbf93643d19aab7ee10c0b99e460bdbc02fedf34b92b05af343b4af586fd",
+        "pytorch_model.bin": "e96369113d0ea430d5827a651182f3079438ef1191b608a312b893ce98052c0a",
+    },
+)
+
+MINILM_L12 = _base_model(
+    "minilm-l12",
+    "microsoft/MiniLM-L12-H384-uncased",
+    _MINILM_REV,
+    {
+        "config.json": "235fcbb1b55045e08e0e061994023b71089e101d906074f0fd88a1ee8081226e",
+        "tokenizer_config.json": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "special_tokens_map.json": (
+            "303df45a03609e4ead04bc3dc1536d0ab19b5358db685b6f3da123d05ec200e3"
+        ),
+        "vocab.txt": "07eced375cec144d27c900241f3e339478dec958f92fddbc551f295c992038a3",
+        "pytorch_model.bin": "bcc275fe3e183a68e629c55355be77ef51c2ee780990173ca8f8edc65152fae7",
+    },
+)
+
+# Needed only to build the training set and to train; `fetch` takes them by name.
+TRAINING_SOURCES: tuple[Source, ...] = (NEMOTRON, AGENTIC5K, DEBERTA_XSMALL, MINILM_L12)
