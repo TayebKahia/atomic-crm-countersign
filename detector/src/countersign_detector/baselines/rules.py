@@ -63,5 +63,8 @@ class RulesScorer:
     name = "rules"
     version = RULES_VERSION
 
+    def chunks(self, text: str) -> int:
+        return 1
+
     def score(self, text: str) -> float:
         return max((weight for weight, rule in _RULES if rule.search(text)), default=0.0)

@@ -64,8 +64,11 @@ class OnnxClassifier:
         self.version = version
 
     @classmethod
-    def from_directory(cls, model_dir: Path, *, name: str, version: str) -> "OnnxClassifier":
-        """A Hugging Face ONNX export: model.onnx, tokenizer.json and config.json."""
+    def from_directory(
+        cls, model_dir: Path, *, name: str, version: str, threads: int | None = None
+    ) -> "OnnxClassifier":
+        """A Hugging Face ONNX export: model.onnx, tokenizer.json and config.json. `threads`
+        fixes the CPU threads of one call; without it ONNX Runtime decides."""
         try:
             config = json.loads((model_dir / "config.json").read_text())
             id2label = config["id2label"]
@@ -78,6 +81,9 @@ class OnnxClassifier:
         tokenizer.no_truncation()
         tokenizer.no_padding()
         options = onnxruntime.SessionOptions()
+        if threads is not None:
+            options.intra_op_num_threads = threads
+            options.inter_op_num_threads = 1
         session = onnxruntime.InferenceSession(
             str(model_dir / "model.onnx"), options, providers=["CPUExecutionProvider"]
         )
@@ -85,10 +91,17 @@ class OnnxClassifier:
             tokenizer, session, injection_index=labels["INJECTION"], name=name, version=version
         )
 
-    def score(self, text: str) -> float:
+    def _chunks(self, text: str) -> list[list[int]]:
         ids = self._tokenizer.encode(text, add_special_tokens=False).ids
         body = CHUNK_TOKENS - _SPECIAL_TOKENS
-        chunks = [ids[start : start + body] for start in range(0, len(ids), body)] or [[]]
+        return [ids[start : start + body] for start in range(0, len(ids), body)] or [[]]
+
+    def chunks(self, text: str) -> int:
+        """How many chunks the text is scored in."""
+        return len(self._chunks(text))
+
+    def score(self, text: str) -> float:
+        chunks = self._chunks(text)
         rows = [[self._cls, *chunk, self._sep] for chunk in chunks]
         width = max(len(row) for row in rows)
         input_ids = np.full((len(rows), width), self._pad, dtype=np.int64)

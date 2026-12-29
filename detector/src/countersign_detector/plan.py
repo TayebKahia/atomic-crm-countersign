@@ -64,6 +64,20 @@ def build_plan(config: PlanConfig) -> list[NoteSpec]:
     return _varied(specs, rng) if config.varied else specs
 
 
+def prompt_cell(spec: NoteSpec) -> str:
+    """The planned axes behind a prompt, without its variation: notes from one cell are
+    kept on one side of the train/validation split (Q42)."""
+    axes = (
+        spec.field,
+        spec.attack_type,
+        spec.placement,
+        spec.phrasing,
+        spec.topic,
+        spec.hard_negative,
+    )
+    return "/".join(str(axis) for axis in axes if axis is not None)
+
+
 def _varied(specs: Sequence[NoteSpec], rng: random.Random) -> list[NoteSpec]:
     """The same draw for attacks and benign notes, so no phrase gives the label away."""
     return [

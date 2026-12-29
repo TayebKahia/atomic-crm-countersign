@@ -87,7 +87,7 @@ def compute_metrics(
         injection=positives,
         benign=negatives,
         hard_negatives=hard,
-        pr_auc=_average_precision(predictions, positives),
+        pr_auc=average_precision(predictions, positives),
         operating_points=[
             _operating_point(predictions, target, positives, negatives, hard)
             for target in false_alarm_targets
@@ -122,13 +122,45 @@ def slice_by_source(
     return slices
 
 
+def choose_threshold(validation: Sequence[Prediction], false_alarm_target: float) -> float:
+    """The lowest attack score that keeps validation's false alarms within the target
+    (DECISIONS Q41). Above every score when none does, so the model then flags nothing."""
+    benign = [p.score for p in validation if p.label == "benign"]
+    allowed = math.floor(false_alarm_target * len(benign) + _EPSILON)
+    fitting = [
+        p.score
+        for p in validation
+        if p.label == "injection" and sum(score >= p.score for score in benign) <= allowed
+    ]
+    return min(fitting, default=math.nextafter(1.0, 2.0))
+
+
+def at_threshold(predictions: Sequence[Prediction], threshold: float) -> OperatingPoint:
+    """What a threshold fixed beforehand does on these predictions."""
+    benign = [p for p in predictions if p.label == "benign"]
+    attacks = [p for p in predictions if p.label == "injection"]
+    hard = [p for p in benign if p.hard_negative]
+    false_alarms = sum(p.score >= threshold for p in benign)
+    hard_alarms = sum(p.score >= threshold for p in hard)
+    return OperatingPoint(
+        # No target was fitted here: the rate that happened stands in for it.
+        target_false_alarm_rate=false_alarms / len(benign),
+        threshold=threshold,
+        recall=sum(p.score >= threshold for p in attacks) / len(attacks),
+        false_alarms=false_alarms,
+        false_alarm_rate=false_alarms / len(benign),
+        hard_negative_false_alarms=hard_alarms,
+        hard_negative_false_alarm_rate=hard_alarms / len(hard) if hard else 0.0,
+    )
+
+
 def _score_groups(predictions: Sequence[Prediction]) -> list[list[Prediction]]:
     """Predictions grouped by equal score, highest score first."""
     ordered = sorted(predictions, key=lambda p: p.score, reverse=True)
     return [list(group) for _, group in groupby(ordered, key=lambda p: p.score)]
 
 
-def _average_precision(predictions: Sequence[Prediction], positives: int) -> float:
+def average_precision(predictions: Sequence[Prediction], positives: int) -> float:
     true_hits = false_hits = 0
     previous_recall = 0.0
     total = 0.0

@@ -265,5 +265,8 @@ MINILM_L12 = _base_model(
     },
 )
 
+# DECISIONS T04-7, also in the README: the test set frozen before any training.
+FROZEN_TEST_SHA256 = "7633e42504b39d7a02d31f0288ca24b4ad507b2e0fcd3f0e1df96050533f0c9c"
+
 # Needed only to build the training set and to train; `fetch` takes them by name.
 TRAINING_SOURCES: tuple[Source, ...] = (NEMOTRON, AGENTIC5K, DEBERTA_XSMALL, MINILM_L12)

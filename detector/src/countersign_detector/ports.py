@@ -1,9 +1,13 @@
 """Ports: the interfaces the pipeline uses to reach the outside world. Real adapters live
 in `countersign_detector.adapters`; tests use fakes."""
 
-from typing import Protocol
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any, Protocol
 
-from pydantic import BaseModel, ConfigDict, NonNegativeInt
+from pydantic import BaseModel, ConfigDict, NonNegativeInt, PositiveFloat, PositiveInt
+
+from countersign_detector.contracts import Note
 
 
 class _Frozen(BaseModel):
@@ -69,6 +73,12 @@ class Downloader(Protocol):
     def download(self, url: str, destination: str) -> None: ...
 
 
+class RowReader(Protocol):
+    """Reads a table file as one dict per row (`build-training`; the real one is Parquet)."""
+
+    def read(self, path: Path) -> list[dict[str, Any]]: ...
+
+
 class RunRecord(_Frozen):
     """One tracked run: what was measured on what, and the files that explain it."""
 
@@ -96,3 +106,41 @@ class Scorer(Protocol):
     def version(self) -> str: ...
 
     def score(self, text: str) -> float: ...
+
+
+class TrainParams(_Frozen):
+    learning_rate: PositiveFloat
+    epochs: PositiveInt
+    batch_size: PositiveInt
+    seed: int
+    weight_decay: float = 0.01
+    warmup_share: float = 0.1
+
+
+class EpochStat(_Frozen):
+    epoch: int
+    train_loss: float
+    validation_pr_auc: float
+
+
+class TrainedModel(_Frozen):
+    epochs: list[EpochStat]
+    # The epoch whose weights were exported: the best PR-AUC on validation.
+    best_epoch: int
+    seconds: float
+    # Training texts longer than one 256-token chunk, cut to it.
+    truncated: int
+
+
+class ModelTrainer(Protocol):
+    """Fine-tunes a base model and writes `fp32/` and `int8/` ONNX exports to `out_dir`
+    (`train`; the real one is PyTorch)."""
+
+    def train(
+        self,
+        base_dir: Path,
+        train: Sequence[Note],
+        validation: Sequence[Note],
+        params: TrainParams,
+        out_dir: Path,
+    ) -> TrainedModel: ...

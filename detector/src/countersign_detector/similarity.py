@@ -36,21 +36,23 @@ def containment(a: str, b: str) -> float:
 
 
 class NearDuplicates:
-    """Texts seen so far, searchable by the sequences they share."""
+    """Texts seen so far, searchable by the sequences they share. Sequences in `ignored`
+    count for nothing, in either text."""
 
-    def __init__(self) -> None:
+    def __init__(self, ignored: Sequences = frozenset()) -> None:
+        self._ignored = ignored
         self._sizes: dict[str, int] = {}
         self._holders: defaultdict[tuple[str, ...], list[str]] = defaultdict(list)
 
     def add(self, key: str, text: str) -> None:
-        found = sequences(text)
+        found = sequences(text) - self._ignored
         self._sizes[key] = len(found)
         for sequence in found:
             self._holders[sequence].append(key)
 
     def matches(self, text: str) -> dict[str, float]:
         """Containment with every earlier text that shares at least one sequence."""
-        own = sequences(text)
+        own = sequences(text) - self._ignored
         shared = Counter(key for sequence in own for key in self._holders.get(sequence, ()))
         return {key: n / min(len(own), self._sizes[key]) for key, n in shared.items()}
 

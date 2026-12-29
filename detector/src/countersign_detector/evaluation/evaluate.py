@@ -66,7 +66,7 @@ def evaluate(
     if actual != manifest.sha256:
         raise TestSetChanged(manifest.sha256, actual)
 
-    predictions = _predict(notes, scorer, clock)
+    predictions = predict(notes, scorer, clock)
     metrics = compute_metrics(predictions, FALSE_ALARM_TARGETS)
     by_source = slice_by_source(
         predictions, {note.note_id: note.source for note in notes}, metrics.operating_points
@@ -92,7 +92,9 @@ def evaluate(
     return report
 
 
-def _predict(notes: Sequence[Note], scorer: Scorer, clock: Callable[[], float]) -> list[Prediction]:
+def predict(
+    notes: Sequence[Note], scorer: Scorer, clock: Callable[[], float] = time.perf_counter
+) -> list[Prediction]:
     """One timed score per note. One untimed call first, so the latency measures scoring,
     not a model's first-call start-up."""
     if notes:

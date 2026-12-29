@@ -42,6 +42,19 @@ class DetectorSettings(BaseSettings):
         return self.generated_dir / "pilot.jsonl"
 
     @property
+    def models_dir(self) -> Path:
+        """Trained weights: private, never in git, an image or an upload (Q14)."""
+        return self.detector_data_dir / "models"
+
+    @property
+    def tries_dir(self) -> Path:
+        return self.detector_data_dir / "tries"
+
+    @property
+    def training_dir(self) -> Path:
+        return self.detector_data_dir / "training"
+
+    @property
     def written_csv(self) -> Path:
         """The 60 notes written for the test set (DECISIONS T04-1), outside git."""
         return self.detector_data_dir / "written" / "written_notes.csv"
