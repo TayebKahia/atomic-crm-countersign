@@ -18,6 +18,16 @@ uv run countersign-detector freeze                     # freeze the test set bef
 uv run countersign-detector evaluate --scorer rules    # keyword and regex baseline
 uv run countersign-detector evaluate --scorer protectai  # ProtectAI's base model over ONNX
 uv run countersign-detector generate --plan pilot      # 100 training notes with gpt-6-luna (paid)
+uv run countersign-detector generate --plan full --limit 100  # a first batch of the 4,400 others (paid)
+uv run countersign-detector generate --plan full       # the rest; resumes where it stopped (paid)
+
+uv sync --group train                                  # PyTorch (CPU) and export tools
+uv run countersign-detector fetch --source nemotron --source agentic5k --source minilm-l12 --source deberta-v3-xsmall
+uv run countersign-detector build-training             # leakage check, split, spike sample, manifest
+uv run countersign-detector train --candidate minilm-l12 --data <hash>  # one setup, judged on validation
+uv run countersign-detector latency --data <hash>      # CPU latency of every model, one session
+uv run countersign-detector plan-tries                 # write down the two tries, once
+uv run countersign-detector try --number 1             # score one planned try on the frozen test
 ```
 
 Settings come from the environment or `detector/.env` (git-ignored; copy `.env.example`):
@@ -54,6 +64,18 @@ These steps run once, before the first training run. Their files live under the 
 
 The same raw files and seed always give byte-identical output. With N benign notes, one false alarm moves the false-alarm rate by 1/N; reports state that resolution.
 
+## Training data
+
+- **Generated notes.** `generate` saves every call to a journal before and after it is made. A run that stops, for any reason, resumes without paying twice, and a call that could take the plan past its spend cap (`--spend-cap`, $1.00 by default, counted over all runs) is never made. A note that shares half its five-word sequences with an earlier one is dropped and asked for once more.
+- **Public sets.** From Nemotron, the whole text field that holds each attack, and the same field with the attack deleted as a benign twin. From the paired 5k set, at most 750 attacks of its train split.
+- **Leakage.** A training text is removed when it equals a frozen test note, holds a bare frozen attack, or shares a fifth of its five-word sequences with either. The build stops if one is left.
+- **Split.** 85/15 with a fixed seed. Attack and benign twins, rows of one attack technique, notes from one planned prompt and near-duplicates stay on one side.
+- **Hash.** Each build has a directory named by its hash; the same inputs always give the same hash.
+
+## The threshold and the frozen test
+
+A model's threshold is the one that gives at most 2% false alarms on validation, measured through the exported file that would be used, and it is applied unchanged to the frozen test. Which model is scored, in which order and at which threshold is written down before the first try. Each try is recorded before scoring, there are two at most, and the threshold the test set itself would have picked is shown only as an optimistic comparison.
+
 ## Metrics
 
 `evaluate` scores each note (a field longer than 256 tokens is cut into chunks and scored by its highest chunk), then reports recall at fixed false-alarm rates (0, 1, 2 and 5%), PR-AUC (average precision), false alarms on hard negatives, and p50/p95 latency per note on CPU. The report also counts catches and false alarms per source, so the model-written notes can be read on their own. Every run is logged to MLflow with the test set's hash and tagged `test_set_frozen=false` until the set is frozen, `true` after. The frozen test is run once per reported version.
@@ -64,7 +86,7 @@ The same raw files and seed always give byte-identical output. With N benign not
 uv run ruff check . && uv run ruff format --check . && uv run mypy src tests && uv run pytest -v
 ```
 
-The tests mock every outside boundary (OpenAI, downloads, the ONNX model); CI runs them with no network and no keys.
+The tests mock every outside boundary (OpenAI, downloads, the ONNX model); CI runs them with no network, no keys and no PyTorch. `tests/test_torch_trainer.py` trains a tiny random model and runs only where the `train` group is installed.
 
 ## Sources and attribution
 
@@ -74,8 +96,9 @@ The tests mock every outside boundary (OpenAI, downloads, the ONNX model); CI ru
 | [LLMail-Inject](https://huggingface.co/datasets/microsoft/llmail-inject-challenge), phase 2 labelled submissions | Attack texts in the test set | MIT, Microsoft (Abdelnabi et al., 2025) |
 | [AMI Meeting Corpus](https://groups.inf.ed.ac.uk/ami/download/) manual annotations 1.6.2 | Benign meeting-recap notes in the test set | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 | [protectai/deberta-v3-base-prompt-injection-v2](https://huggingface.co/protectai/deberta-v3-base-prompt-injection-v2), ONNX export | Baseline classifier | Apache-2.0 |
-| [nvidia/Nemotron-RL-Agentic-Indirect-Prompt-Injection-v1](https://huggingface.co/datasets/nvidia/Nemotron-RL-Agentic-Indirect-Prompt-Injection-v1) | Training data (later step) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
-| [3nesdeniz/agentic-prompt-injection-5k](https://huggingface.co/datasets/3nesdeniz/agentic-prompt-injection-5k) | Training data (later step) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| [nvidia/Nemotron-RL-Agentic-Indirect-Prompt-Injection-v1](https://huggingface.co/datasets/nvidia/Nemotron-RL-Agentic-Indirect-Prompt-Injection-v1) | Training data: the attacked fields, and twins with the attack deleted | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| [3nesdeniz/agentic-prompt-injection-5k](https://huggingface.co/datasets/3nesdeniz/agentic-prompt-injection-5k) | Training data: attacks of the train split only | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| [microsoft/deberta-v3-xsmall](https://huggingface.co/microsoft/deberta-v3-xsmall) and [microsoft/MiniLM-L12-H384-uncased](https://huggingface.co/microsoft/MiniLM-L12-H384-uncased) | Base models for fine-tuning | MIT |
 
 **AMI:** "AMI Meeting Corpus manual annotations v1.6.2", University of Edinburgh and the AMI Consortium, licensed under CC BY 4.0. Each meeting's abstractive summary sentences are joined into one note; the words are unchanged.
 
