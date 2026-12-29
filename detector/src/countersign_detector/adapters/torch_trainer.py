@@ -206,8 +206,8 @@ class TorchTrainer:
             str(out_dir / "int8" / "model.onnx"),
             op_types_to_quantize=["MatMul"],
             per_channel=True,
-            # Seven-bit weights: a CPU without VNNI overflows on eight, which took DeBERTa's
-            # validation recall from 99% to 1% (T05-3).
+            # Seven-bit weights, the setting meant for CPUs without VNNI: with eight,
+            # DeBERTa's validation recall fell from 99% to 1% on one (T05-3).
             reduce_range=True,
             weight_type=QuantType.QInt8,
         )
