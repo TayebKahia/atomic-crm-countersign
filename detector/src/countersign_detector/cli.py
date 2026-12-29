@@ -325,12 +325,13 @@ def _train(args: argparse.Namespace, settings: DetectorSettings) -> int:
             epochs=args.epochs,
             batch_size=args.batch_size,
             seed=SPIKE.seed,
+            device=args.device,
         ),
         data_dir=data_dir,
         data_sha256=read_training_manifest(data_dir).sha256,
         base_dir=settings.raw_dir / args.candidate,
         models_dir=settings.models_dir,
-        trainer=TorchTrainer(threads=args.threads),
+        trainer=TorchTrainer(threads=args.threads, piece=args.piece),
         load_scorer=_load_trained,
         tracker=MlflowTracker(settings.mlflow_tracking_uri),
         without=args.without,
@@ -485,6 +486,10 @@ def _parser() -> argparse.ArgumentParser:
     train_cmd.add_argument("--epochs", type=int, default=4)
     train_cmd.add_argument("--batch-size", type=int, default=16)
     train_cmd.add_argument("--threads", type=int, default=6)
+    train_cmd.add_argument("--device", choices=["cpu", "cuda"], default="cpu")
+    train_cmd.add_argument(
+        "--piece", type=int, default=4, help="texts in memory at once; less memory, same model"
+    )
     train_cmd.add_argument(
         "--without", choices=[NEMOTRON.name, AGENTIC5K.name], help="leave one source out"
     )

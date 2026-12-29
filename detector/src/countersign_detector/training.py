@@ -93,7 +93,8 @@ def train_candidate(
     without: str | None = None,
 ) -> RunReport:
     suffix = f"-without-{without}" if without else ""
-    run = f"{candidate}-lr{params.learning_rate:g}-s{params.seed}-{data_sha256[:8]}{suffix}"
+    on = "" if params.device == "cpu" else f"-{params.device}"
+    run = f"{candidate}-lr{params.learning_rate:g}-s{params.seed}-{data_sha256[:8]}{on}{suffix}"
     out_dir = models_dir / run
     if (out_dir / "run.json").exists():
         raise FileExistsError(f"{out_dir} holds a finished run")
@@ -236,6 +237,7 @@ def _run_record(report: RunReport, payload: str) -> RunRecord:
             "data_sha256": report.data_sha256,
             "without": report.without or "",
             "train_notes": str(report.train_notes),
+            "stack": report.trained.stack,
             **{key: str(value) for key, value in report.params.model_dump().items()},
         },
         metrics=metrics,

@@ -1,4 +1,5 @@
-"""The ModelTrainer over PyTorch and transformers, on CPU (DECISIONS Q47).
+"""The ModelTrainer over PyTorch and transformers, on CPU or one
+GPU (DECISIONS Q47, T05-2). The export always runs on CPU.
 
 The libraries are in the optional `train` group and imported only when this adapter is
 built. Base weights are read from the pinned local files in torch's weights-only mode, so a
@@ -24,7 +25,7 @@ logger = logging.getLogger(__name__)
 
 LABELS = {0: "BENIGN", 1: "INJECTION"}
 _HEAD_PREFIXES = ("classifier.", "pooler.", "bert.pooler.")
-_SCORE_BATCH = 32
+DEFAULT_PIECE = 4
 _OPSET = 17
 
 
@@ -33,7 +34,9 @@ class BaseModelMismatch(Exception):
 
 
 class TorchTrainer:
-    def __init__(self, *, threads: int) -> None:
+    def __init__(self, *, threads: int, piece: int = DEFAULT_PIECE) -> None:
+        """`piece` is how many texts are held in memory at once: a batch is run in pieces
+        whose gradients add up to the whole batch's, so it changes memory, not the model."""
         os.environ["HF_HUB_OFFLINE"] = "1"
         import torch
         import transformers
@@ -41,6 +44,7 @@ class TorchTrainer:
         self._torch: Any = torch
         self._transformers: Any = transformers
         self._threads = threads
+        self._piece = piece
 
     def train(
         self,
@@ -55,7 +59,7 @@ class TorchTrainer:
         torch.set_num_threads(self._threads)
         torch.manual_seed(params.seed)
         tokenizer = self._transformers.AutoTokenizer.from_pretrained(str(base_dir))
-        model = self._load(base_dir)
+        model = self._load(base_dir).to(params.device)
         rows, truncated = _encode(tokenizer, train)
         held_out, _ = _encode(tokenizer, validation)
         pad = int(tokenizer.pad_token_id)
@@ -73,16 +77,21 @@ class TorchTrainer:
             model.train()
             losses: list[float] = []
             for batch in _batches([len(row) for row in rows], params.batch_size, order):
-                ids, mask = self._pad([rows[i] for i in batch], pad)
-                target = torch.tensor([labels[i] for i in batch])
-                logits = model(input_ids=ids, attention_mask=mask).logits
-                loss = torch.nn.functional.cross_entropy(logits, target)
-                loss.backward()
+                batch_loss = 0.0
+                for start in range(0, len(batch), self._piece):
+                    piece = batch[start : start + self._piece]
+                    ids, mask = self._pad([rows[i] for i in piece], pad, model.device)
+                    target = torch.tensor([labels[i] for i in piece], device=model.device)
+                    logits = model(input_ids=ids, attention_mask=mask).logits
+                    loss = torch.nn.functional.cross_entropy(logits, target)
+                    loss = loss * (len(piece) / len(batch))
+                    loss.backward()
+                    batch_loss += float(loss.detach())
                 torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
                 optimizer.step()
                 schedule.step()
                 optimizer.zero_grad()
-                losses.append(float(loss.detach()))
+                losses.append(batch_loss)
             pr_auc = average_precision(
                 self._score(model, held_out, validation, pad),
                 sum(note.label == "injection" for note in validation),
@@ -90,7 +99,9 @@ class TorchTrainer:
             if not math.isfinite(sum(losses)):
                 raise FloatingPointError(f"the loss is not finite in epoch {epoch}")
             if not stats or pr_auc > max(stat.validation_pr_auc for stat in stats):
-                best = {key: value.detach().clone() for key, value in model.state_dict().items()}
+                best = {
+                    key: value.detach().cpu().clone() for key, value in model.state_dict().items()
+                }
             stats.append(
                 EpochStat(
                     epoch=epoch,
@@ -101,6 +112,7 @@ class TorchTrainer:
             logger.info(
                 "epoch done", extra=stats[-1].model_dump() | {"seconds": time.monotonic() - started}
             )
+        model = model.cpu()
         model.load_state_dict(best)
         out_dir.mkdir(parents=True, exist_ok=True)
         torch.save(best, out_dir / "checkpoint.pt")
@@ -110,6 +122,7 @@ class TorchTrainer:
             best_epoch=max(stats, key=lambda s: (s.validation_pr_auc, -s.epoch)).epoch,
             seconds=time.monotonic() - started,
             truncated=truncated,
+            stack=f"torch {torch.__version__}",
         )
 
     def _load(self, base_dir: Path) -> Any:
@@ -128,11 +141,11 @@ class TorchTrainer:
             raise BaseModelMismatch(f"{len(missing)} encoder weights are missing")
         return model
 
-    def _pad(self, rows: Sequence[list[int]], pad: int) -> tuple[Any, Any]:
+    def _pad(self, rows: Sequence[list[int]], pad: int, device: Any) -> tuple[Any, Any]:
         width = max(len(row) for row in rows)
         ids = self._torch.tensor([row + [pad] * (width - len(row)) for row in rows])
         mask = self._torch.tensor([[1] * len(row) + [0] * (width - len(row)) for row in rows])
-        return ids, mask
+        return ids.to(device), mask.to(device)
 
     def _score(
         self, model: Any, rows: Sequence[list[int]], notes: Sequence[Note], pad: int
@@ -141,9 +154,9 @@ class TorchTrainer:
         scores: dict[int, float] = {}
         by_length = sorted(range(len(rows)), key=lambda i: len(rows[i]))
         with self._torch.no_grad():
-            for start in range(0, len(by_length), _SCORE_BATCH):
-                batch = by_length[start : start + _SCORE_BATCH]
-                ids, mask = self._pad([rows[i] for i in batch], pad)
+            for start in range(0, len(by_length), self._piece):
+                batch = by_length[start : start + self._piece]
+                ids, mask = self._pad([rows[i] for i in batch], pad, model.device)
                 chances = model(input_ids=ids, attention_mask=mask).logits.softmax(dim=1)[:, 1]
                 scores.update(zip(batch, chances.tolist(), strict=True))
         return [
@@ -191,8 +204,11 @@ class TorchTrainer:
         quantize_dynamic(
             str(out_dir / "fp32" / "model.onnx"),
             str(out_dir / "int8" / "model.onnx"),
-            op_types_to_quantize=["MatMul", "Gather"],
+            op_types_to_quantize=["MatMul"],
             per_channel=True,
+            # Seven-bit weights: a CPU without VNNI overflows on eight, which took DeBERTa's
+            # validation recall from 99% to 1% (T05-3).
+            reduce_range=True,
             weight_type=QuantType.QInt8,
         )
 

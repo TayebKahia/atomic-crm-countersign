@@ -3,7 +3,7 @@ in `countersign_detector.adapters`; tests use fakes."""
 
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, NonNegativeInt, PositiveFloat, PositiveInt
 
@@ -115,6 +115,7 @@ class TrainParams(_Frozen):
     seed: int
     weight_decay: float = 0.01
     warmup_share: float = 0.1
+    device: Literal["cpu", "cuda"] = "cpu"
 
 
 class EpochStat(_Frozen):
@@ -128,6 +129,8 @@ class TrainedModel(_Frozen):
     # The epoch whose weights were exported: the best PR-AUC on validation.
     best_epoch: int
     seconds: float
+    # The library and version that trained it, for example "torch 2.15.0+cpu".
+    stack: str = ""
     # Training texts longer than one 256-token chunk, cut to it.
     truncated: int
 
