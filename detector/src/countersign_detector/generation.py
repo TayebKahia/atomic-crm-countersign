@@ -12,7 +12,7 @@ import os
 import random
 import time
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from datetime import UTC, datetime
 from pathlib import Path
@@ -40,6 +40,7 @@ MAX_REPEAT_RATE = 0.02
 _REPEATS_JUDGED_FROM = 100  # answers; a rate over fewer says little
 _ANSWERS_PER_NOTE = 2
 _OUTAGES_IN_A_ROW = 2
+_OUTAGE_PAUSE_SECONDS = 10.0
 
 
 class SpendCapReached(Exception):
@@ -134,6 +135,7 @@ def generate(
     workers: int = 1,
     stop_after: int | None = None,
     earlier: Sequence[Note] = (),
+    pause: Callable[[float], None] = time.sleep,
 ) -> GenerationRun:
     """Write the plan's missing notes, at most `stop_after` of them in this run. `earlier`
     are notes from other plans that these must not repeat."""
@@ -145,7 +147,7 @@ def generate(
     header = _Header(plan=config, model=writer.model, prompt_version=prompt_version(config))
     with _Ledger(journal_path(out), header, earlier) as ledger:
         todo = [spec for spec in _mixed(plan, config.seed) if not ledger.settled(spec.spec_id)]
-        _write_all(todo[:stop_after], writer, ledger, spend_cap_usd, workers)
+        _write_all(todo[:stop_after], writer, ledger, spend_cap_usd, workers, pause)
         manifest = (
             _finish(config, plan, writer.model, ledger, out)
             if all(ledger.settled(spec.spec_id) for spec in plan)
@@ -173,13 +175,24 @@ def _mixed(plan: Sequence[NoteSpec], seed: int) -> list[NoteSpec]:
 
 
 def _write_all(
-    todo: Sequence[NoteSpec], writer: NoteWriter, ledger: "_Ledger", cap: float, workers: int
+    todo: Sequence[NoteSpec],
+    writer: NoteWriter,
+    ledger: "_Ledger",
+    cap: float,
+    workers: int,
+    pause: Callable[[float], None],
 ) -> None:
     """Only this thread touches the ledger; the pool only makes calls. On any stop, calls
-    already in flight are waited for and recorded, because they are paid for."""
+    already in flight are waited for and recorded, because they are paid for.
+
+    Calls that were already running when an outage was seen belong to that same outage, so
+    several workers refused at once count once."""
+    if ledger.too_many_repeats():
+        raise TooManyRepeats(ledger.repeats, ledger.answers)
     queue = list(reversed(todo))
     running: dict[Future[tuple[str, TokenUsage]], tuple[int, NoteSpec]] = {}
     outages = 0
+    newest_call = last_call_of_outage = -1
     stop: Exception | None = None
     with ThreadPoolExecutor(max_workers=workers) as pool:
         while running or (queue and stop is None):
@@ -190,7 +203,7 @@ def _write_all(
                     stop = SpendCapReached(ledger.committed_usd, cap)
                     break
                 spec = queue.pop()
-                call = ledger.start(spec.spec_id, worst)
+                newest_call = call = ledger.start(spec.spec_id, worst)
                 running[pool.submit(_call, writer, spec)] = (call, spec)
             ended, _ = wait(running, return_when=FIRST_COMPLETED)
             for future in ended:
@@ -205,10 +218,14 @@ def _write_all(
                         extra={"spec_id": spec.spec_id, "reason": error.reason},
                     )
                 except ModelUnavailable as error:
-                    outages += 1
                     ledger.finish(call, spec.spec_id, "unavailable")
+                    new_outage = call > last_call_of_outage
+                    outages += new_outage
                     if stop is None and (not error.retryable or outages >= _OUTAGES_IN_A_ROW):
                         stop = error
+                    elif stop is None and new_outage:
+                        last_call_of_outage = newest_call
+                        pause(_OUTAGE_PAUSE_SECONDS)
                 else:
                     outages = 0
                     ledger.accept_or_drop(call, spec.spec_id, text, usage)

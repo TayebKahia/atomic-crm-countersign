@@ -25,6 +25,7 @@ from countersign_detector.evaluation.latency import (
     LatencyReport,
     TimedScorer,
     benchmark,
+    save_latency,
     texts_of_lengths,
 )
 from countersign_detector.evaluation.tries import TryRefused, plan_tries, planned_entrant, run_try
@@ -40,7 +41,6 @@ from countersign_detector.plan import FULL, PILOT, build_plan, prompt_cell
 from countersign_detector.ports import (
     DownloadFailed,
     ModelUnavailable,
-    RunRecord,
     Scorer,
     TrainParams,
 )
@@ -79,6 +79,7 @@ from countersign_detector.test_set.written_notes import (
 )
 from countersign_detector.training import (
     NoFastModel,
+    TooFewSetups,
     best_runs,
     choose_entrants,
     read_runs,
@@ -117,6 +118,7 @@ _KNOWN_FAILURES = (
     FrozenNoteInTraining,
     SplitImpossible,
     NoFastModel,
+    TooFewSetups,
     TryRefused,
     FileExistsError,
     FileNotFoundError,
@@ -370,30 +372,16 @@ def _latency(args: argparse.Namespace, settings: DetectorSettings) -> int:
                 )
             )
     report = benchmark(scorers, texts)
-    payload = report.model_dump_json(indent=2) + "\n"
-    settings.reports_dir.mkdir(parents=True, exist_ok=True)
-    (settings.reports_dir / LATENCY_FILE).write_text(payload)
-    MlflowTracker(settings.mlflow_tracking_uri).log_run(
-        RunRecord(
-            experiment="detector-spike-latency",
-            run_name="latency",
-            params={
-                "data": args.data,
-                "threads": str(LATENCY_THREADS),
-                "notes": str(report.notes),
-                "cpus": str(os.cpu_count()),
-            },
-            metrics={
-                f"{m.name.replace(':', '_')}_{key}": value
-                for m in report.models
-                for key, value in (("p50_ms", m.p50_ms), ("p95_ms", m.p95_ms))
-            },
-            tags={"event": "gate-4", "data": "validation-text-at-frozen-lengths"},
-            artifacts={LATENCY_FILE: payload},
-        )
+    save_latency(
+        report,
+        settings.reports_dir / LATENCY_FILE,
+        MlflowTracker(settings.mlflow_tracking_uri),
+        params={
+            "data": args.data,
+            "threads": str(LATENCY_THREADS),
+            "cpus": str(os.cpu_count()),
+        },
     )
-    for model in report.models:
-        logger.info("latency", extra=model.model_dump(exclude={"repeats"}))
     return 0
 
 

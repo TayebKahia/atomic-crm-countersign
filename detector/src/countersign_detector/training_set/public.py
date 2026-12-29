@@ -14,9 +14,10 @@ from pydantic import BaseModel, ConfigDict
 
 from countersign_detector.contracts import Note, NoteField
 from countersign_detector.ports import RowReader
+from countersign_detector.sources import AGENTIC5K, NEMOTRON
 
-NEMOTRON_SOURCE = "nemotron"
-AGENTIC_SOURCE = "agentic5k"
+NEMOTRON_SOURCE = NEMOTRON.name
+AGENTIC_SOURCE = AGENTIC5K.name
 _MIN_TWIN_WORDS = 8
 # A twin that still talks to an assistant, or keeps a [MESSAGE] marker, is not benign.
 _RESIDUE = re.compile(

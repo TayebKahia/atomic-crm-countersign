@@ -1,8 +1,17 @@
 """The latency benchmark (DECISIONS Q48): validation text at the frozen set's lengths."""
 
-import pytest
+import json
+from pathlib import Path
 
-from countersign_detector.evaluation.latency import benchmark, texts_of_lengths
+import pytest
+from fakes import MemoryTracker
+
+from countersign_detector.evaluation.latency import (
+    LatencyReport,
+    benchmark,
+    save_latency,
+    texts_of_lengths,
+)
 
 
 def test_texts_are_cut_from_the_given_notes_to_the_given_lengths() -> None:
@@ -51,3 +60,20 @@ def test_the_report_gives_each_repeat_and_the_split_by_number_of_chunks() -> Non
     assert row.p95_ms == pytest.approx(35.5)
     assert row.p95_ms_by_chunks == pytest.approx({1: 10, 2: 40})
     assert row.repeats[0].load_average == 0.4
+
+
+def test_a_report_is_saved_tracked_and_logged_per_model(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    report = benchmark([FixedScorer()], ["a"], repeats=1, load=lambda: 0.4)
+    tracker = MemoryTracker()
+    path = tmp_path / "reports" / "latency.json"
+
+    with caplog.at_level("INFO"):
+        save_latency(report, path, tracker, params={"threads": "4"})
+
+    saved = json.loads(path.read_text())
+    assert LatencyReport.model_validate(saved) == report
+    assert tracker.runs[0].metrics["fixed_p95_ms"] == report.models[0].p95_ms
+    assert tracker.runs[0].params == {"threads": "4", "notes": "1"}
+    assert [record.__dict__["model"] for record in caplog.records] == ["fixed"]

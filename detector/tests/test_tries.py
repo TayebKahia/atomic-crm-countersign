@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 import pytest
-from fakes import MemoryTracker
+from fakes import FailingTracker, MemoryTracker, TrackerDown
 
 from countersign_detector.contracts import Label, Note, NoteField
 from countersign_detector.evaluation.metrics import Prediction, at_threshold, choose_threshold
@@ -184,4 +184,15 @@ def test_an_edited_plan_is_refused_after_try_1(tmp_path: Path) -> None:
     path.write_text(json.dumps(plan))
 
     with pytest.raises(TryRefused, match="changed"):
+        run_try(2, tries, test_dir, sha, TextScorer(), "aa", MemoryTracker())
+
+
+def test_a_pass_counts_even_when_tracking_it_fails(tmp_path: Path) -> None:
+    test_dir, sha = _frozen(tmp_path, [0.9] * 10, [0.1] * 100)
+    tries = tmp_path / "tries"
+    plan_tries(tries, [_entrant("one"), _entrant("two")])
+    with pytest.raises(TrackerDown):
+        run_try(1, tries, test_dir, sha, TextScorer(), "aa", FailingTracker())
+
+    with pytest.raises(TryRefused, match="already passed"):
         run_try(2, tries, test_dir, sha, TextScorer(), "aa", MemoryTracker())

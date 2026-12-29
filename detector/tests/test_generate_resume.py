@@ -1,5 +1,6 @@
 """A cut run is resumed without paying twice, and the spend cap holds (DECISIONS Q44)."""
 
+import itertools
 import threading
 from collections import Counter
 from pathlib import Path
@@ -66,7 +67,7 @@ def test_a_run_cut_in_the_middle_resumes_and_pays_for_every_note_once(
     out = tmp_path / "tiny.jsonl"
     first = CountingWriter(down_from=15)
     with pytest.raises(ModelUnavailable):
-        generate(TINY, first, out, workers=workers)
+        generate(TINY, first, out, workers=workers, pause=lambda _: None)
     assert not out.exists()
 
     second = CountingWriter()
@@ -217,3 +218,36 @@ def test_more_than_two_percent_repeats_stops_the_run(tmp_path: Path) -> None:
         generate(plan, writer, tmp_path / "tiny.jsonl", earlier=[_pilot_note()])
 
     assert writer.asked.total() < 200
+
+
+def test_a_burst_of_refusals_at_once_is_one_outage_and_is_waited_out(tmp_path: Path) -> None:
+    first_four = threading.Barrier(4)
+    numbers = itertools.count()
+
+    class Burst(CountingWriter):
+        def write(self, prompt: NotePrompt) -> WrittenNote:
+            if next(numbers) < 4:
+                first_four.wait(timeout=5)
+                raise ModelUnavailable("rate_limit", retryable=True)
+            return super().write(prompt)
+
+    waits: list[float] = []
+
+    run = generate(TINY, Burst(), tmp_path / "tiny.jsonl", workers=4, pause=waits.append)
+
+    assert run.done == 30
+    assert waits and all(seconds > 0 for seconds in waits)
+
+
+def test_a_run_stopped_for_repeats_makes_no_more_calls_when_started_again(tmp_path: Path) -> None:
+    plan = TINY.model_copy(update={"n_benign": 190})
+    repeated = {f"tiny-benign-{i:04d}" for i in range(20)}
+    out = tmp_path / "tiny.jsonl"
+    with pytest.raises(TooManyRepeats):
+        generate(plan, RepeatingWriter(repeated, times=9), out, earlier=[_pilot_note()])
+
+    again = CountingWriter()
+    with pytest.raises(TooManyRepeats):
+        generate(plan, again, out, earlier=[_pilot_note()])
+
+    assert again.asked.total() == 0

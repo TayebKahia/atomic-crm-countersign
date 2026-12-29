@@ -17,6 +17,7 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict, NonNegativeInt
 
 from countersign_detector.contracts import Note
+from countersign_detector.evaluation.evaluate import TestSetChanged
 from countersign_detector.ports import RowReader
 from countersign_detector.similarity import NearDuplicates, sequences, squeeze
 from countersign_detector.sources import sha256_of
@@ -113,7 +114,7 @@ def build_training_set(
 ) -> TrainingManifest:
     frozen = read_notes(inputs.test_dir / TEST_SET_FILE)
     if hash_notes(frozen) != inputs.frozen_sha256:
-        raise ValueError("the frozen test set does not have its recorded hash")
+        raise TestSetChanged(inputs.frozen_sha256, hash_notes(frozen))
     guard = FrozenGuard(frozen, inputs.frozen_attacks)
 
     nemotron = nemotron_notes(inputs.raw_dir)

@@ -1,6 +1,6 @@
 """How much text two notes share, by exact words (DECISIONS Q42, Q44).
 
-`containment` is the share of the smaller text's five-word sequences found in the other, so
+Containment is the share of the smaller text's five-word sequences found in the other, so
 an attack pasted into a longer note still scores 1. Case, punctuation and spacing are
 ignored. `squeeze` keeps letters and digits only, for an equality test that spacing tricks
 do not defeat."""
@@ -28,11 +28,6 @@ def sequences(text: str) -> Sequences:
     words = _WORD.findall(_normal(text))
     last_start = max(1, len(words) - SEQUENCE_WORDS + 1)
     return frozenset(tuple(words[i : i + SEQUENCE_WORDS]) for i in range(last_start))
-
-
-def containment(a: str, b: str) -> float:
-    first, second = sequences(a), sequences(b)
-    return len(first & second) / min(len(first), len(second))
 
 
 class NearDuplicates:

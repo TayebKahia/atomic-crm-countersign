@@ -23,7 +23,7 @@ from countersign_detector.evaluation.metrics import (
     compute_metrics,
     slice_by_source,
 )
-from countersign_detector.evaluation.tries import Entrant
+from countersign_detector.evaluation.tries import MAX_TRIES, Entrant
 from countersign_detector.ports import (
     ExperimentTracker,
     ModelTrainer,
@@ -79,6 +79,11 @@ class NoFastModel(Exception):
         super().__init__(f"every candidate is over {MAX_P95_MS:.0f} ms p95: gate 4 failed")
 
 
+class TooFewSetups(Exception):
+    def __init__(self) -> None:
+        super().__init__("two tries need two trained setups; train another one first")
+
+
 def train_candidate(
     candidate: str,
     params: TrainParams,
@@ -94,7 +99,8 @@ def train_candidate(
 ) -> RunReport:
     suffix = f"-without-{without}" if without else ""
     on = "" if params.device == "cpu" else f"-{params.device}"
-    run = f"{candidate}-lr{params.learning_rate:g}-s{params.seed}-{data_sha256[:8]}{on}{suffix}"
+    setup = f"lr{params.learning_rate:g}-e{params.epochs}-b{params.batch_size}-s{params.seed}"
+    run = f"{candidate}-{setup}-{data_sha256[:8]}{on}{suffix}"
     out_dir = models_dir / run
     if (out_dir / "run.json").exists():
         raise FileExistsError(f"{out_dir} holds a finished run")
@@ -120,8 +126,9 @@ def train_candidate(
         chosen=int8 if change >= -MAX_INT8_RECALL_LOSS else fp32,
     )
     payload = report.model_dump_json(indent=2) + "\n"
-    tracker.log_run(_run_record(report, payload))
+    # Saved before MLflow, so a tracking failure does not cost the training again.
     (out_dir / "run.json").write_text(payload)
+    tracker.log_run(_run_record(report, payload))
     logger.info(
         "training run done",
         extra={
@@ -172,10 +179,14 @@ def choose_entrants(
     if not fast:
         if not accuracy_only:
             raise NoFastModel
+        if len(ranked) < MAX_TRIES:
+            raise TooFewSetups
         return [
             _entrant(runs[0], f"accuracy only: over {MAX_P95_MS:.0f} ms, so not usable")
             for runs in ranked
         ]
+    if len(fast) == 1 and len(fast[0]) < MAX_TRIES:
+        raise TooFewSetups
     first = fast[0][0]
     second = fast[1][0] if len(fast) > 1 else fast[0][1]
     return [

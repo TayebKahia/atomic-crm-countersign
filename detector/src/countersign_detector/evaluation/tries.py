@@ -147,18 +147,22 @@ def run_try(
     predicted = "".join(p.model_dump_json() + "\n" for p in predictions)
     (tries_dir / f"try-{number}.json").write_text(payload)
     (tries_dir / f"try-{number}.predictions.jsonl").write_text(predicted)
-    run_id = tracker.log_run(_run_record(result, actual, scorer, payload, predicted))
-    _record(
-        tries_dir,
-        LedgerEntry(
-            event="finished",
-            number=number,
-            plan_sha256=plan_sha256,
-            at=_now(),
-            passed=result.passed,
-            run_id=run_id,
-        ),
-    )
+    run_id = None
+    try:
+        run_id = tracker.log_run(_run_record(result, actual, scorer, payload, predicted))
+    finally:
+        # Also when tracking fails: a pass must always stop a second try.
+        _record(
+            tries_dir,
+            LedgerEntry(
+                event="finished",
+                number=number,
+                plan_sha256=plan_sha256,
+                at=_now(),
+                passed=result.passed,
+                run_id=run_id,
+            ),
+        )
     logger.info(
         "gate 3 try done",
         extra={

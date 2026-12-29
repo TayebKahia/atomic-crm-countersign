@@ -21,10 +21,10 @@ uv run countersign-detector generate --plan pilot      # 100 training notes with
 uv run countersign-detector generate --plan full --limit 100  # a first batch of the 4,400 others (paid)
 uv run countersign-detector generate --plan full       # the rest; resumes where it stopped (paid)
 
-uv sync --group train                                  # PyTorch (CPU) and export tools
+uv sync --group train                                  # PyTorch and export tools
 uv run countersign-detector fetch --source nemotron --source agentic5k --source minilm-l12 --source deberta-v3-xsmall
 uv run countersign-detector build-training             # leakage check, split, spike sample, manifest
-uv run countersign-detector train --candidate minilm-l12 --data <hash>  # one setup, judged on validation
+uv run countersign-detector train --candidate minilm-l12 --data <hash>  # one setup, judged on validation; --device cuda trains on a GPU
 uv run countersign-detector latency --data <hash>      # CPU latency of every model, one session
 uv run countersign-detector plan-tries                 # write down the two tries, once (--accuracy-only if all are too slow)
 uv run countersign-detector try --number 1             # score one planned try on the frozen test
@@ -68,6 +68,7 @@ The same raw files and seed always give byte-identical output. With N benign not
 
 - **Generated notes.** `generate` saves every call to a journal before and after it is made. A run that stops, for any reason, resumes without paying twice, and a call that could take the plan past its spend cap (`--spend-cap`, $1.00 by default, counted over all runs) is never made. A note that shares half its five-word sequences with an earlier one is dropped and asked for once more.
 - **Public sets.** From Nemotron, the whole text field that holds each attack, and the same field with the attack deleted as a benign twin. From the paired 5k set, at most 750 attacks of its train split.
+- **Training on a GPU.** `uv sync --group train` installs the CPU build of PyTorch, so `--device cuda` needs an environment with a CUDA build. The build used is recorded with each run, because the same setup and seed do not give the same model on another build. `--piece` sets how many texts are in memory at once; it lowers memory use, not the batch size.
 - **Leakage.** A training text is removed when it equals a frozen test note, holds a bare frozen attack, or shares a fifth of its five-word sequences with either. The build stops if one is left.
 - **Split.** 85/15 with a fixed seed. Attack and benign twins, rows of one attack technique, notes from one planned prompt and near-duplicates stay on one side.
 - **Hash.** Each build has a directory named by its hash; the same inputs always give the same hash.

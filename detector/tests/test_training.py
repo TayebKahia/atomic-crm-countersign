@@ -4,15 +4,22 @@ from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
-from fakes import MemoryTracker
+from fakes import FailingTracker, MemoryTracker, TrackerDown
 
 from countersign_detector.contracts import Label, Note, NoteField
 from countersign_detector.evaluation.latency import LatencyReport, ModelLatency
-from countersign_detector.ports import EpochStat, Scorer, TrainedModel, TrainParams
+from countersign_detector.ports import (
+    EpochStat,
+    ExperimentTracker,
+    Scorer,
+    TrainedModel,
+    TrainParams,
+)
 from countersign_detector.test_set.assemble import canonical_bytes
 from countersign_detector.training import (
     NoFastModel,
     RunReport,
+    TooFewSetups,
     choose_entrants,
     latency_name,
     train_candidate,
@@ -95,22 +102,28 @@ def _loader(int8_scale: float):  # type: ignore[no-untyped-def]
 
 
 def _train(
-    data_dir: Path, tmp_path: Path, *, int8_scale: float = 1.0, without: str | None = None
+    data_dir: Path,
+    tmp_path: Path,
+    *,
+    int8_scale: float = 1.0,
+    without: str | None = None,
+    params: TrainParams = PARAMS,
+    tracker: ExperimentTracker | None = None,
 ) -> tuple[RunReport, FakeTrainer, MemoryTracker]:
-    trainer, tracker = FakeTrainer(), MemoryTracker()
+    trainer, memory = FakeTrainer(), MemoryTracker()
     report = train_candidate(
         "minilm-l12",
-        PARAMS,
+        params,
         data_dir=data_dir,
         data_sha256="abc",
         base_dir=tmp_path / "base",
         models_dir=tmp_path / "models",
         trainer=trainer,
         load_scorer=_loader(int8_scale),
-        tracker=tracker,
+        tracker=tracker or memory,
         without=without,
     )
-    return report, trainer, tracker
+    return report, trainer, memory
 
 
 def test_a_run_reports_validation_with_its_own_threshold_and_is_tracked(
@@ -218,3 +231,30 @@ def test_when_every_candidate_is_slow_tries_are_planned_only_on_request(
 
     assert [entrant.run for entrant in chosen] == ["a1", "b1"]
     assert all("over 50 ms" in entrant.reason for entrant in chosen)
+
+
+@pytest.mark.parametrize("slow", [(), ("a",)])
+def test_two_tries_need_two_setups(data_dir: Path, tmp_path: Path, slow: Sequence[str]) -> None:
+    base, _, _ = _train(data_dir, tmp_path)
+    runs = [_report(base, "a1", "a", 0.97)]
+
+    with pytest.raises(TooFewSetups):
+        choose_entrants(runs, _latency(runs, slow=slow), accuracy_only=True)
+
+
+def test_setups_that_differ_only_in_epochs_are_separate_runs(
+    data_dir: Path, tmp_path: Path
+) -> None:
+    first, _, _ = _train(data_dir, tmp_path)
+    second, _, _ = _train(
+        data_dir, tmp_path, params=PARAMS.model_copy(update={"epochs": PARAMS.epochs + 1})
+    )
+
+    assert first.run != second.run
+
+
+def test_a_tracking_failure_does_not_lose_a_finished_run(data_dir: Path, tmp_path: Path) -> None:
+    with pytest.raises(TrackerDown):
+        _train(data_dir, tmp_path, tracker=FailingTracker())
+
+    assert len(list((tmp_path / "models").glob("*/run.json"))) == 1

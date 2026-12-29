@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 from countersign_detector.contracts import Label, Note, NoteField
+from countersign_detector.evaluation.evaluate import TestSetChanged
 from countersign_detector.test_set.assemble import hash_notes, jsonl_bytes, read_notes
 from countersign_detector.training_set.build import (
     BuildInputs,
@@ -296,7 +297,7 @@ def test_the_spike_sample_fills_its_quota_from_the_train_side_only(
 def test_a_frozen_set_with_another_hash_is_refused(inputs: BuildInputs, tmp_path: Path) -> None:
     changed = inputs.model_copy(update={"frozen_sha256": "0" * 64})
 
-    with pytest.raises(ValueError, match="frozen"):
+    with pytest.raises(TestSetChanged):
         _build(changed, tmp_path / "out")
 
 

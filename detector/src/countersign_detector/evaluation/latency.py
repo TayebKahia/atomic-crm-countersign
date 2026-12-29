@@ -4,18 +4,24 @@ The texts are validation text cut to the frozen notes' character lengths, so the
 short and multi-chunk notes matches the frozen set without scoring any frozen note. Every
 repeat records the load average, because a busy machine flatters nobody equally."""
 
+import logging
 import os
 import random
 import statistics
 import time
 from collections import defaultdict
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from pathlib import Path
 from typing import Protocol
 
 import numpy as np
 from pydantic import BaseModel, ConfigDict
 
-from countersign_detector.ports import Scorer
+from countersign_detector.ports import ExperimentTracker, RunRecord, Scorer
+
+logger = logging.getLogger(__name__)
+
+EXPERIMENT = "detector-spike-latency"
 
 
 class TimedScorer(Scorer, Protocol):
@@ -115,3 +121,30 @@ def benchmark(
             for index, scorer in enumerate(scorers)
         ],
     )
+
+
+def save_latency(
+    report: LatencyReport, path: Path, tracker: ExperimentTracker, *, params: Mapping[str, str]
+) -> None:
+    payload = report.model_dump_json(indent=2) + "\n"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(payload)
+    tracker.log_run(
+        RunRecord(
+            experiment=EXPERIMENT,
+            run_name="latency",
+            params={**params, "notes": str(report.notes)},
+            metrics={
+                f"{m.name.replace(':', '_')}_{key}": value
+                for m in report.models
+                for key, value in (("p50_ms", m.p50_ms), ("p95_ms", m.p95_ms))
+            },
+            tags={"event": "gate-4", "data": "validation-text-at-frozen-lengths"},
+            artifacts={path.name: payload},
+        )
+    )
+    for model in report.models:
+        # `name` is a LogRecord attribute, so it cannot be an extra.
+        logger.info(
+            "latency", extra={"model": model.name, **model.model_dump(exclude={"name", "repeats"})}
+        )

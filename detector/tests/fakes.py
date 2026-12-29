@@ -10,3 +10,12 @@ class MemoryTracker:
     def log_run(self, record: RunRecord) -> str:
         self.runs.append(record)
         return f"run-{len(self.runs)}"
+
+
+class TrackerDown(Exception):
+    pass
+
+
+class FailingTracker:
+    def log_run(self, record: RunRecord) -> str:
+        raise TrackerDown
